@@ -1,0 +1,136 @@
+import { CallbackError, SSOJetClient } from '@ssojet/server-js'
+import type { FastifyPluginAsync, FastifyReply } from 'fastify'
+import fp from 'fastify-plugin'
+import { resolveConfigInput } from './config.js'
+import {
+  clearSessionCookie,
+  clearTransactionCookie,
+  readSessionCookie,
+  readTransactionCookie,
+  writeSessionCookie,
+  writeTransactionCookie,
+} from './cookies.js'
+import type { SessionResponse, SsojetOptions } from './types.js'
+
+/** Claims that are protocol plumbing, not user data. Never sent to the browser. */
+const HIDDEN_CLAIMS = new Set(['sub', 'email', 'name', 'nonce', 'at_hash', 'c_hash'])
+
+/** First value of a query parameter, only if it is a plain string. */
+function str(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined
+}
+
+function noStore(reply: FastifyReply): FastifyReply {
+  return reply.header('cache-control', 'no-store')
+}
+
+const ssojetPlugin: FastifyPluginAsync<SsojetOptions> = async (fastify, options) => {
+  const client = new SSOJetClient(resolveConfigInput(options, process.env))
+  const secure = client.config.appBaseUrl.startsWith('https:')
+
+  fastify.decorate('ssojet', { client })
+  fastify.decorateRequest('ssojet')
+
+  // Populate request.ssojet. Invalid, expired or foreign-tenant sessions count as anonymous.
+  fastify.addHook('onRequest', async (request) => {
+    request.ssojet = { user: null, isAuthenticated: false, session: null }
+    const cookie = readSessionCookie(request)
+    if (!cookie) return
+    try {
+      const session = await client.readSession(cookie)
+      request.ssojet = { user: session.user, isAuthenticated: true, session }
+    } catch {
+      // Stay anonymous.
+    }
+  })
+
+  fastify.get('/auth/login', async (request, reply) => {
+    const query = request.query as Record<string, unknown>
+    const returnTo = str(query.returnTo)
+    try {
+      const { authorizationUrl, transactionCookie } = await client.startLogin(
+        returnTo ? { returnTo } : {},
+      )
+      writeTransactionCookie(reply, transactionCookie, { secure })
+      return noStore(reply).redirect(authorizationUrl, 302)
+    } catch (err) {
+      request.log.error({ err }, 'ssojet: could not start login')
+      return noStore(reply).code(500).send({ error: 'login_failed' })
+    }
+  })
+
+  fastify.get('/auth/callback', async (request, reply) => {
+    const query = request.query as Record<string, unknown>
+    try {
+      const { sessionCookie, returnTo } = await client.handleCallback({
+        code: str(query.code),
+        state: str(query.state),
+        transactionCookie: readTransactionCookie(request),
+        error: str(query.error),
+        error_description: str(query.error_description),
+      })
+      writeSessionCookie(request, reply, sessionCookie, {
+        secure,
+        ttlSec: client.config.sessionTtlSec,
+      })
+      clearTransactionCookie(reply, secure)
+      return noStore(reply).redirect(returnTo, 302)
+    } catch (err) {
+      // Never echo IdP-supplied text: error_description is attacker-controllable.
+      request.log.warn({ err }, 'ssojet: callback failed')
+      clearTransactionCookie(reply, secure)
+      const status = err instanceof CallbackError ? 400 : 500
+      return noStore(reply).code(status).send({ error: 'authentication_failed' })
+    }
+  })
+
+  fastify.get('/auth/logout', async (request, reply) => {
+    const query = request.query as Record<string, unknown>
+    const returnTo = str(query.returnTo)
+    try {
+      const idToken = request.ssojet.session?.idToken
+      const { redirectTo } = await client.logout({
+        ...(returnTo ? { returnTo } : {}),
+        ...(idToken ? { idToken } : {}),
+      })
+      clearSessionCookie(request, reply, secure)
+      clearTransactionCookie(reply, secure)
+      return noStore(reply).redirect(redirectTo, 302)
+    } catch (err) {
+      request.log.error({ err }, 'ssojet: logout failed')
+      return noStore(reply).code(500).send({ error: 'logout_failed' })
+    }
+  })
+
+  fastify.get('/auth/session', async (request, reply): Promise<SessionResponse> => {
+    noStore(reply)
+    const { session } = request.ssojet
+    if (!session) return { isAuthenticated: false, user: null }
+    const { user } = session
+    const claims: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(user)) {
+      if (!HIDDEN_CLAIMS.has(k)) claims[k] = v
+    }
+    return {
+      isAuthenticated: true,
+      user: {
+        sub: user.sub,
+        email: typeof user.email === 'string' ? user.email : null,
+        name: typeof user.name === 'string' ? user.name : null,
+        claims,
+      },
+      expiresAt: session.expiresAt,
+    }
+  })
+}
+
+/**
+ * Fastify plugin. Register once on the root instance:
+ * `await app.register(ssojet, { ... })`.
+ * Wrapped with fastify-plugin so the `request.ssojet` decorator and hooks apply
+ * to your routes (they are not encapsulated).
+ */
+export const ssojet = fp(ssojetPlugin, {
+  name: '@ssojet/fastify',
+  fastify: '5.x',
+})
