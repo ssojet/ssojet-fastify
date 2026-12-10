@@ -1,6 +1,6 @@
 {
   "name": "@ssojet/fastify",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "Add SSOJet enterprise SSO (OpenID Connect) login to a Fastify app. A thin plugin over @ssojet/server-js.",
   "keywords": [
     "fastify",
