@@ -1,0 +1,236 @@
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://ssojet.com/images/logo-white.png">
+    <source media="(prefers-color-scheme: light)" srcset="https://ssojet.com/images/logo-black.png">
+    <img alt="SSOJet" src="https://ssojet.com/images/logo-black.png" width="220">
+  </picture>
+
+# @ssojet/fastify
+
+**Enterprise SSO and OpenID Connect (OIDC) login for Fastify**
+
+<p>
+  <a href="https://www.npmjs.com/package/@ssojet/fastify"><img src="https://img.shields.io/npm/v/%40ssojet%2Ffastify" alt="Release"></a>
+  <a href="https://www.npmjs.com/package/@ssojet/fastify"><img src="https://img.shields.io/npm/dm/%40ssojet%2Ffastify" alt="Downloads"></a>
+  <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
+📚 [Documentation](https://ssojet.com/docs) - 🚀 [Getting Started](#getting-started) - ✨ [Features](#features) - 💬 [Feedback](#feedback)
+
+</div>
+
+---
+
+`@ssojet/fastify` is the official SSOJet login plugin for [Fastify](https://fastify.dev) 5.
+It adds Enterprise SSO (SAML and OIDC through SSOJet), encrypted cookie sessions and route
+protection to a Fastify app. It is a thin adapter over
+[`@ssojet/server-js`](https://github.com/ssojet/ssojet-server-js), which owns all login logic
+(PKCE, state, nonce, ID token verification, session encryption, open-redirect protection).
+
+## Documentation
+
+- [SSOJet documentation](https://ssojet.com/docs)
+- [Examples](./EXAMPLES.md): guards, access tokens, TypeScript, sessions for a SPA, key rotation
+- [Runnable sample app](./examples/basic)
+- [`@ssojet/server-js`](https://github.com/ssojet/ssojet-server-js): the engine this plugin wraps
+
+## Features
+
+- OpenID Connect Authorization Code flow with PKCE, state and nonce
+- Four routes mounted for you: `/auth/login`, `/auth/callback`, `/auth/logout`, `/auth/session`
+- Encrypted, `HttpOnly`, `SameSite=Lax` session cookie (no `@fastify/session`, no server-side store)
+- `request.ssojet` on every request (typed through module augmentation)
+- Route guards for `preHandler`: `requiresAuth`, `claimEquals`, `claimIncludes`
+- `getAccessToken()` with automatic refresh and cookie rotation
+- Open-redirect safe `returnTo` (enforced in `@ssojet/server-js`)
+- ESM and CommonJS builds, full TypeScript types
+
+## Why SSOJet?
+
+Enterprise customers want to sign in with their own identity provider (Okta, Microsoft Entra ID,
+Google Workspace, OneLogin, and more). SSOJet handles that for you; this plugin is the few lines
+of code that connect your Fastify app to it.
+
+## Getting Started
+
+### Requirements
+
+- Node.js 20 or newer
+- Fastify 5 (`^5.0.0`)
+- An SSOJet application (domain, client ID, client secret)
+
+### Installation
+
+```bash
+npm install @ssojet/fastify fastify
+```
+
+### Pre-flight
+
+1. In the SSOJet dashboard, add `https://your-app.com/auth/callback` as an allowed callback URL
+   (use `http://localhost:3000/auth/callback` for local development).
+2. Generate a session key: `openssl rand -base64 32`.
+3. Set the environment:
+
+```bash
+SSOJET_DOMAIN=your-tenant.auth.ssojet.com
+SSOJET_CLIENT_ID=your-client-id
+SSOJET_CLIENT_SECRET=your-client-secret
+SSOJET_SESSION_ENCRYPTION_KEY=<output of openssl rand -base64 32>
+APP_BASE_URL=https://your-app.com
+```
+
+### Quick Start
+
+```ts
+import Fastify from 'fastify'
+import { requiresAuth, ssojet } from '@ssojet/fastify'
+
+const app = Fastify({ logger: true })
+
+// Reads the SSOJET_* and APP_BASE_URL environment variables.
+await app.register(ssojet)
+
+app.get('/', async (request, reply) =>
+  reply.type('text/html').send(
+    request.ssojet.isAuthenticated
+      ? `Welcome ${request.ssojet.user?.name} - <a href="/auth/logout">Log out</a>`
+      : '<a href="/auth/login">Log in</a>',
+  ),
+)
+
+app.get('/profile', { preHandler: requiresAuth() }, async (request) => request.ssojet.user)
+
+await app.listen({ port: 3000 })
+```
+
+Register the plugin on the root instance, before your routes. CommonJS works too:
+`const { ssojet } = require('@ssojet/fastify')`.
+
+## How it works
+
+```
+Browser  ->  Fastify app + @ssojet/fastify  ->  @ssojet/server-js  ->  SSOJet  ->  your customer's IdP
+```
+
+1. `GET /auth/login` redirects to SSOJet and sets a short-lived sealed transaction cookie.
+2. SSOJet sends the user back to `GET /auth/callback`. The plugin checks state, exchanges the code
+   (with the PKCE verifier), verifies the ID token and sets the sealed session cookie.
+3. Every later request has `request.ssojet` filled in from that cookie. Nothing is stored on the server.
+
+## API
+
+| Export | Description |
+|---|---|
+| `ssojet` | The Fastify plugin. `await app.register(ssojet, options?)` |
+| `requiresAuth()` | `preHandler`. Browser GET: redirect to `/auth/login?returnTo=...`. Everything else: `401 { "error": "unauthorized" }` |
+| `claimEquals(claim, value)` | `preHandler`. `403 { "error": "forbidden" }` unless `user[claim] === value` |
+| `claimIncludes(claim, ...values)` | `preHandler`. Claim (array, or space-separated string) must contain every value, else 403 |
+| `getAccessToken(request, reply)` | Returns a valid access token, refreshing it and rotating the cookie when needed |
+| `request.ssojet` | `{ user, isAuthenticated, session }`, set on every request |
+| `app.ssojet.client` | The underlying `SSOJetClient` from `@ssojet/server-js` |
+| `CallbackError`, `ConfigError`, `SessionError`, `SSOJetError`, `TokenError` | Error classes re-exported from `@ssojet/server-js` |
+
+### Routes
+
+| Route | Behaviour |
+|---|---|
+| `GET /auth/login?returnTo=/path` | Starts login. `returnTo` must be a same-site path; anything else becomes `/` |
+| `GET /auth/callback` | Completes login, sets the session cookie, redirects to `returnTo`. Failure: `400` (`500` for IdP or token errors) with `{ "error": "authentication_failed" }`. IdP error text is never echoed |
+| `GET /auth/logout?returnTo=/path` | Clears the cookies and redirects (to SSOJet's logout endpoint when it advertises one) |
+| `GET /auth/session` | Always `200`, never cached, never contains tokens (see below) |
+
+All `/auth/*` responses send `Cache-Control: no-store`. The routes are fixed at `/auth/*` and do
+not honour a `prefix` passed to `register()`, because the callback URL is registered in SSOJet.
+
+### `GET /auth/session`
+
+For single-page apps (for example `@ssojet/react`) that need to know who is signed in:
+
+```json
+{ "isAuthenticated": true,
+  "user": { "sub": "user-1", "email": "user@example.com", "name": "Test User", "claims": { "groups": ["eng"] } },
+  "expiresAt": 1730000000 }
+```
+
+Signed out: `{ "isAuthenticated": false, "user": null }`. `expiresAt` is the access-token expiry
+(Unix seconds). `claims` holds the other verified ID token claims. Tokens are never returned.
+
+### Options
+
+Every option is optional. Missing ones are read from the environment. Options win over the environment.
+
+| Option | Environment variable | Notes |
+|---|---|---|
+| `domain` | `SSOJET_DOMAIN` | Tenant host, e.g. `acme.auth.ssojet.com` |
+| `clientId` | `SSOJET_CLIENT_ID` | |
+| `clientSecret` | `SSOJET_CLIENT_SECRET` | |
+| `appBaseUrl` | `APP_BASE_URL` | Public origin of your app. `https` turns on the cookie `Secure` flag |
+| `sessionSecrets` | `SSOJET_SESSION_ENCRYPTION_KEY` | Array of keys (>= 32 chars). First encrypts, all decrypt. Use two to rotate |
+| `scope` | | Default `openid profile email offline_access` |
+| `authorizationParams` | | Static extra parameters sent on every login request |
+| `clockToleranceSec` | | Default 60 |
+| `sessionTtlSec` | | Default 86400 (24 h) |
+
+A missing required value makes `register()` fail with a `ConfigError` that names the variable.
+
+## Supported Runtimes
+
+| | Supported |
+|---|---|
+| Node.js 20, 22, 24 | Yes (tested in CI) |
+| Fastify 5 | Yes (`^5.0.0`) |
+| Fastify 4 | No. It reached end of life on 2025-06-30 |
+| Bun, Deno, edge runtimes | Not supported by this package. Use [`@ssojet/hono`](https://github.com/ssojet/ssojet-hono) |
+
+## Examples
+
+See [EXAMPLES.md](./EXAMPLES.md) and the runnable app in [`examples/basic`](./examples/basic).
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Invalid callback URL | `APP_BASE_URL` + `/auth/callback` must match the callback URL in the SSOJet dashboard exactly |
+| `Missing SSOJet configuration: ...` | Set the named environment variables or pass the options |
+| Session not persisting on `http://localhost` | Set `APP_BASE_URL=http://localhost:3000` (plain http). With `https` the browser will not store a `Secure` cookie over http |
+| Login loops back to `/` | Cookies blocked, or the app runs behind a proxy with a different public URL than `APP_BASE_URL` |
+| `request.ssojet` is undefined in a route | The plugin must be registered before the route and not inside an encapsulated child |
+| Per-customer login | Not supported yet. Pass whatever SSOJet documents through `authorizationParams` |
+
+## Logout
+
+`/auth/logout` clears the local session. When SSOJet advertises an OIDC `end_session_endpoint`,
+the same route also ends the SSOJet session, with no SDK change.
+
+## API Reference
+
+Types ship with the package (`SsojetOptions`, `SSOJetContextValue`, `SessionResponse`,
+`SessionData`, `UserClaims`). The source in [`src/`](./src) is small and documented.
+
+## Related SDKs
+
+- [`@ssojet/server-js`](https://github.com/ssojet/ssojet-server-js): framework-free login engine
+- [`@ssojet/hono`](https://github.com/ssojet/ssojet-hono): Hono middleware
+
+## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md). Please open an issue before a large pull request.
+
+## Feedback
+
+Found a bug or have an idea? [Open an issue](https://github.com/ssojet/ssojet-fastify/issues).
+
+## Vulnerability Reporting
+
+Please do not open public issues for security problems. Follow [SECURITY.md](./SECURITY.md).
+
+## About SSOJet
+
+SSOJet is a developer-first identity platform that helps B2B SaaS companies add enterprise
+authentication (SSO, SCIM, Directory Sync, MFA) without rebuilding their login. Learn more at
+[ssojet.com](https://ssojet.com).
+
+## License
+
+MIT, see [LICENSE](./LICENSE).

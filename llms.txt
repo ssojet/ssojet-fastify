@@ -1,0 +1,20 @@
+# @ssojet/fastify
+
+> Fastify 5 plugin that adds SSOJet enterprise SSO (OpenID Connect) login to a Fastify app. Thin adapter over @ssojet/server-js. Mounts GET /auth/login, /auth/callback, /auth/logout and /auth/session, keeps an encrypted session cookie, and provides requiresAuth, claimEquals, claimIncludes and getAccessToken. TypeScript, ESM and CommonJS, Node.js 20+.
+
+## Docs
+
+- [README](./README.md): install, quick start, options, routes, troubleshooting.
+- [EXAMPLES](./EXAMPLES.md): guards, access tokens, SPA sessions, key rotation, error handling.
+- [Basic example app](./examples/basic/README.md): runnable Fastify app.
+
+## Development
+
+- [AGENTS.md](./AGENTS.md): layout, commands and rules for AI coding agents.
+- [CONTRIBUTING](./CONTRIBUTING.md): setup, checks and commit conventions.
+
+## Optional
+
+- [CHANGELOG](./CHANGELOG.md): release history.
+- [SECURITY](./SECURITY.md): vulnerability reporting.
+- [@ssojet/server-js](https://github.com/ssojet/ssojet-server-js): the login engine this plugin wraps.

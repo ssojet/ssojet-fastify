@@ -1,0 +1,17 @@
+{
+  "name": "ssojet-fastify-example-basic",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --env-file=.env src/server.ts",
+    "start": "tsx --env-file=.env src/server.ts"
+  },
+  "dependencies": {
+    "@ssojet/fastify": "^0.1.0",
+    "fastify": "^5.12.8"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.0",
+    "typescript": "^5.6.0"
+  }
+}
