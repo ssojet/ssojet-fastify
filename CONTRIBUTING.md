@@ -4,7 +4,7 @@ Thanks for helping. Open an issue first for anything larger than a small fix.
 
 ## Setup
 
-Requires Node.js 20+ and pnpm 10.24.0 (`corepack enable` picks it from `package.json`).
+Requires Node.js 20.19+ (the package runs on 20.0+, the test tooling needs 20.19+) and pnpm 10.24.0 (`corepack enable` picks it from `package.json`).
 
 ```bash
 pnpm install --frozen-lockfile
