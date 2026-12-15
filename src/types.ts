@@ -23,7 +23,12 @@ export interface SsojetOptions {
   /** One or more session encryption keys. Decryption tries each; encryption uses the first. */
   sessionSecrets?: string[]
   scope?: string
-  /** Static authorization parameters merged into every login request (passed through to @ssojet/server-js). */
+  /**
+   * Static authorization parameters merged into every login request (passed
+   * through to @ssojet/server-js). A key set here wins over the same key
+   * forwarded from the `/auth/login` query (`connection_id`, `login_hint`,
+   * `connection`, `organization`, `prompt`).
+   */
   authorizationParams?: Record<string, string>
   clockToleranceSec?: number
   sessionTtlSec?: number

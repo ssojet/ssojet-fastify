@@ -15,9 +15,42 @@ import type { SessionResponse, SsojetOptions } from './types.js'
 /** Claims that are protocol plumbing, not user data. Never sent to the browser. */
 const HIDDEN_CLAIMS = new Set(['sub', 'email', 'name', 'nonce', 'at_hash', 'c_hash'])
 
+/**
+ * Query params forwarded from /auth/login to SSOJet, the same list as
+ * @ssojet/hono. `connection_id` sends the user straight to one customer's
+ * identity provider and `login_hint` routes by email domain; these are what
+ * `login({ connectionId, loginHint })` in @ssojet/react sends. `connection`
+ * and `organization` are kept so existing links pass them through unchanged.
+ * Anything else on the query string is ignored.
+ */
+const FORWARDED_LOGIN_PARAMS = [
+  'connection_id',
+  'connection',
+  'organization',
+  'login_hint',
+  'prompt',
+] as const
+
 /** First value of a query parameter, only if it is a plain string. */
 function str(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
+}
+
+/**
+ * The allow-listed login params present on the query, minus any key the app
+ * set in `authorizationParams` (the app's value wins). Repeated values
+ * (arrays) are ignored, like a repeated `returnTo`.
+ */
+function forwardedLoginParams(
+  query: Record<string, unknown>,
+  configured: Record<string, string> | undefined,
+): Record<string, string> {
+  const params: Record<string, string> = {}
+  for (const key of FORWARDED_LOGIN_PARAMS) {
+    const value = str(query[key])
+    if (value !== undefined && !(configured && key in configured)) params[key] = value
+  }
+  return params
 }
 
 function noStore(reply: FastifyReply): FastifyReply {
@@ -47,10 +80,12 @@ const ssojetPlugin: FastifyPluginAsync<SsojetOptions> = async (fastify, options)
   fastify.get('/auth/login', async (request, reply) => {
     const query = request.query as Record<string, unknown>
     const returnTo = str(query.returnTo)
+    const authorizationParams = forwardedLoginParams(query, options.authorizationParams)
     try {
-      const { authorizationUrl, transactionCookie } = await client.startLogin(
-        returnTo ? { returnTo } : {},
-      )
+      const { authorizationUrl, transactionCookie } = await client.startLogin({
+        ...(returnTo ? { returnTo } : {}),
+        ...(Object.keys(authorizationParams).length > 0 ? { authorizationParams } : {}),
+      })
       writeTransactionCookie(reply, transactionCookie, { secure })
       return noStore(reply).redirect(authorizationUrl, 302)
     } catch (err) {
