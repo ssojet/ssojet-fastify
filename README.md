@@ -135,7 +135,7 @@ Browser  ->  Fastify app + @ssojet/fastify  ->  @ssojet/server-js  ->  SSOJet  -
 
 | Route | Behaviour |
 |---|---|
-| `GET /auth/login?returnTo=/path` | Starts login. `returnTo` must be a same-site path; anything else becomes `/` |
+| `GET /auth/login?returnTo=/path` | Starts login. `returnTo` must be a same-site path; anything else becomes `/`. Also forwards `connection_id`, `login_hint`, `connection`, `organization` and `prompt` (see [Per-customer login](#per-customer-login)) |
 | `GET /auth/callback` | Completes login, sets the session cookie, redirects to `returnTo`. Failure: `400` (`500` for IdP or token errors) with `{ "error": "authentication_failed" }`. IdP error text is never echoed |
 | `GET /auth/logout?returnTo=/path` | Clears the cookies and redirects (to SSOJet's logout endpoint when it advertises one) |
 | `GET /auth/session` | Always `200`, never cached, never contains tokens (see below) |
@@ -168,11 +168,29 @@ Every option is optional. Missing ones are read from the environment. Options wi
 | `appBaseUrl` | `APP_BASE_URL` | Public origin of your app. `https` turns on the cookie `Secure` flag |
 | `sessionSecrets` | `SSOJET_SESSION_ENCRYPTION_KEY` | Array of keys (>= 32 chars). First encrypts, all decrypt. Use two to rotate |
 | `scope` | | Default `openid profile email offline_access` |
-| `authorizationParams` | | Static extra parameters sent on every login request |
+| `authorizationParams` | | Static extra parameters sent on every login request. A key set here wins over the same key forwarded from the `/auth/login` query |
 | `clockToleranceSec` | | Default 60 |
 | `sessionTtlSec` | | Default 86400 (24 h) |
 
 A missing required value makes `register()` fail with a `ConfigError` that names the variable.
+
+### Per-customer login
+
+`/auth/login` forwards these query parameters to SSOJet, the same list as `@ssojet/hono`:
+`connection_id`, `login_hint`, `connection`, `organization` and `prompt`. Anything else on
+the query string is ignored.
+
+- `connection_id` sends the user straight to one customer's identity provider.
+- `login_hint` takes the user's email and routes to the organization that owns its domain.
+
+```html
+<a href="/auth/login?login_hint=ada%40acme.com&returnTo=/dashboard">Continue with SSO</a>
+<a href="/auth/login?connection_id=YOUR_CONNECTION_ID">Sign in with Acme</a>
+```
+
+This is what `login({ connectionId, loginHint })` in [`@ssojet/react`](https://github.com/ssojet/ssojet-react) sends.
+A value set in `authorizationParams` always wins over the same parameter on the query, so a
+visitor cannot change a connection you pinned.
 
 ## Supported Runtimes
 
@@ -196,7 +214,6 @@ See [EXAMPLES.md](./EXAMPLES.md) and the runnable app in [`examples/basic`](./ex
 | Session not persisting on `http://localhost` | Set `APP_BASE_URL=http://localhost:3000` (plain http). With `https` the browser will not store a `Secure` cookie over http |
 | Login loops back to `/` | Cookies blocked, or the app runs behind a proxy with a different public URL than `APP_BASE_URL` |
 | `request.ssojet` is undefined in a route | The plugin must be registered before the route and not inside an encapsulated child |
-| Per-customer login | Not supported yet. Pass whatever SSOJet documents through `authorizationParams` |
 
 ## Logout
 

@@ -36,7 +36,7 @@ Written for review. Decisions use real data gathered on 2026-12-10. Delete this 
 | 14 | Single-package layout (repo root is the package), `version` `0.0.0` in `package.json` and manifest so release-please's first `feat` produces 0.1.0 | Matches server-js layout and the brief |
 | 15 | Dev tooling: vitest 4.1.12 (not 5), typescript 5.x (not 7), tsup 8 (not 9), `fastify-plugin` 5.1.0 (not 6.0.1), `@types/node` 20 | vitest 5 drops Node 20. TS 7, tsup 9 and fastify-plugin 6 are new majors; server-js and hono use the older lines and they were not evaluated. Revisit with Dependabot |
 | 16 | Developing and testing needs Node >= 20.19 (vitest 4 uses Vite 8 / rolldown, and Fastify's `inject()` pulls the ESM-only `cookie` 2, both need `require(esm)`). The published package itself still has `engines.node >= 20` and does not need either | On Node 20.18.0 a fresh install cannot load rolldown, and `inject()` fails on `require(cookie)`. CI uses the newest 20.x, so it is fine. I first added a `pnpm.overrides` for `cookie`, then removed it because it is not needed on 20.19+ |
-| 17 | The per-customer login parameter is NOT implemented. Only `authorizationParams` (static, in options) is passed through to server-js. Query parameters on `/auth/login` are NOT forwarded to the IdP (a test asserts it) | The parameter name is an open question. Hono forwards `connection`, `organization`, `login_hint`, `prompt`; that was deliberately not copied |
+| 17 | `/auth/login` forwards Hono's allow-list (`connection_id`, `connection`, `organization`, `login_hint`, `prompt`), string values only. A key in `authorizationParams` wins over the forwarded one | SSOJet routes on `connection_id` and `login_hint`, and `@ssojet/react` sends them. The app's value wins so a visitor cannot override a pinned connection |
 | 18 | `examples/basic` runnable app; `sample-fastify.md` (in `ssojet-growth/`, outside this repo) is the user guide to run it | Per task |
 
 ## Decisions needing user confirmation
@@ -49,7 +49,7 @@ Written for review. Decisions use real data gathered on 2026-12-10. Delete this 
 | B | Fastify 4 support | Not supported (EOL) | Confirm. Adding it would mean testing two majors |
 | C | `expiresAt` in `/auth/session` | Access-token expiry (the only expiry server-js stores). It is NOT the cookie/session expiry (`sessionTtlSec`) | Confirm this is what `@ssojet/react` expects |
 | D | `claims` contents | All verified ID-token claims except `sub/email/name/nonce/at_hash/c_hash` (includes `iss`, `aud`, `exp`, `iat`, groups, roles...) | Confirm that no claim is too sensitive for the browser |
-| E | Per-customer login parameter | Not implemented | Name of the tenant / connection / domain-hint parameter, then add `login({tenant})` equivalent |
+| E | Per-customer login parameter | Resolved: `connection_id` and `login_hint`, forwarded from `/auth/login` | None |
 | F | First npm publish and Trusted Publisher | Nothing done. The `release.yml` publishes through OIDC only, so the package must already exist on npm with a Trusted Publisher configured. I did not read npm's answer for a brand-new package; it is unverified | How the first 0.1.0 gets published (user decides) |
 | G | Public PKCE client support in SSOJet | Not assumed. The plugin always uses the confidential client secret | Backend answer |
 | H | CODEOWNERS | `* @ssojet/sdk-maintainers` (team exists). Not verified that the team has write access to the new repo | Confirm owner |

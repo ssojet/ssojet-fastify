@@ -38,6 +38,6 @@ pnpm check:package    # publint + attw
 - Never return tokens from `/auth/session`. Never echo IdP-supplied error text in a response.
 - Do not weaken the cookie flags (`HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` on https) or the `returnTo` handling.
 - Route paths are fixed (`/auth/login`, `/auth/callback`, `/auth/logout`, `/auth/session`) and identical in every SSOJet adapter.
-- The per-customer (tenant) login parameter is undefined. Do not invent one.
+- `/auth/login` forwards only `connection_id`, `connection`, `organization`, `login_hint` and `prompt` (the `@ssojet/hono` list). Do not widen it.
 - Add tests for every behaviour change. Coverage thresholds are enforced.
 - Conventional Commits. Changes by pull request. Never publish from a laptop.
