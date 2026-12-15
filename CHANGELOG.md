@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.0](https://github.com/ssojet/ssojet-fastify/compare/v0.1.1...v0.2.0) (2026-12-15)
+
+
+### Features
+
+* forward connection_id and login_hint from /auth/login ([8dd334e](https://github.com/ssojet/ssojet-fastify/commit/8dd334ec172339ef599f27c45cdadb7992860595))
+* forward connection_id and login_hint from /auth/login ([28733c8](https://github.com/ssojet/ssojet-fastify/commit/28733c81789d802b2bb6e1735b930410b023aabc))
+
 ## [0.1.1](https://github.com/ssojet/ssojet-fastify/compare/v0.1.0...v0.1.1) (2026-12-15)
 
 
