@@ -136,7 +136,7 @@ Browser  ->  Fastify app + @ssojet/fastify  ->  @ssojet/server-js  ->  SSOJet  -
 | Route | Behaviour |
 |---|---|
 | `GET /auth/login?returnTo=/path` | Starts login. `returnTo` must be a same-site path; anything else becomes `/`. Also forwards `connection_id`, `login_hint`, `connection`, `organization` and `prompt` (see [Per-customer login](#per-customer-login)) |
-| `GET /auth/callback` | Completes login, sets the session cookie, redirects to `returnTo`. Failure: `400` (`500` for IdP or token errors) with `{ "error": "authentication_failed" }`. IdP error text is never echoed |
+| `GET /auth/callback` | Completes login, sets the session cookie, redirects to `returnTo`. Failure: `400` when the callback itself is invalid (the IdP returned an `error`, the login transaction cookie is missing or expired, no `code`, `state` mismatch: a `CallbackError`); `500` when the token exchange or ID token check fails. Both answer `{ "error": "authentication_failed" }`; IdP error text is never echoed |
 | `GET /auth/logout?returnTo=/path` | Clears the cookies and redirects (to SSOJet's logout endpoint when it advertises one) |
 | `GET /auth/session` | Always `200`, never cached, never contains tokens (see below) |
 
