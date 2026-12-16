@@ -15,7 +15,7 @@ app.get('/', async (request, reply) => {
   const body = isAuthenticated
     ? `<p>Hello ${escapeHtml(String(user?.name ?? user?.email ?? user?.sub))}</p>
        <p><a href="/profile">Profile (JSON)</a> | <a href="/token-info">Token info</a> | <a href="/auth/session">/auth/session</a></p>
-       <p><a href="/auth/logout">Log out</a></p>`
+       <form method="post" action="/auth/logout"><button>Log out</button></form>`
     : '<p><a href="/auth/login">Log in with SSO</a></p>'
   return reply.type('text/html').send(`<!doctype html><title>SSOJet Fastify</title>${body}`)
 })
