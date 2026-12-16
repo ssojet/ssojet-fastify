@@ -16,8 +16,54 @@
  * A logout needs no token or JSON body, so a plain HTML form works.
  */
 
+import type { IncomingMessage } from 'node:http'
+
 /** Largest body accepted on POST /auth/logout. Larger bodies get 413. */
 export const MAX_LOGOUT_BODY_BYTES = 4096
+
+/** Thrown by readLimitedBody when the body is larger than the limit. */
+export class BodyTooLargeError extends Error {}
+
+/**
+ * Reads a small request body as UTF-8 text. Rejects with BodyTooLargeError
+ * past `limit` bytes (declared or actual), so a logout POST can never buffer
+ * an unbounded body.
+ */
+export function readLimitedBody(req: IncomingMessage, limit: number): Promise<string> {
+  const declared = Number(req.headers['content-length'])
+  if (Number.isFinite(declared) && declared > limit) {
+    return Promise.reject(new BodyTooLargeError())
+  }
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let size = 0
+    const onData = (chunk: Buffer) => {
+      size += chunk.length
+      if (size > limit) {
+        cleanup()
+        reject(new BodyTooLargeError())
+        return
+      }
+      chunks.push(chunk)
+    }
+    const onEnd = () => {
+      cleanup()
+      resolve(Buffer.concat(chunks).toString('utf8'))
+    }
+    const onError = (err: Error) => {
+      cleanup()
+      reject(err)
+    }
+    function cleanup() {
+      req.off('data', onData)
+      req.off('end', onEnd)
+      req.off('error', onError)
+    }
+    req.on('data', onData)
+    req.on('end', onEnd)
+    req.on('error', onError)
+  })
+}
 
 type HeaderValue = string | string[] | undefined
 
