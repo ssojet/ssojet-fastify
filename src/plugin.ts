@@ -65,7 +65,8 @@ function forwardedLoginParams(
 }
 
 /**
- * Default limit on `/auth/login` and `/auth/callback`: 60 requests a minute
+ * Limit used on `/auth/login` and `/auth/callback` once `rateLimit` is set
+ * (`true`, or an object that leaves fields out): 60 requests a minute
  * per client IP, counted separately for each route. Generous enough for a
  * company signing in from behind one NAT address, low enough to stop a
  * single client from hammering the IdP round trip and token exchange.
@@ -126,12 +127,18 @@ const ssojetPlugin: FastifyPluginAsync<SsojetOptions> = async (fastify, options)
     }
   })
 
-  // Login and callback are rate limited with @fastify/rate-limit, in their own
-  // encapsulated context so the limiter never touches the app's other routes.
-  // If the app already registered @fastify/rate-limit (for example with a
-  // shared Redis store), its instance enforces our per-route limit instead.
+  // Login and callback can be rate limited with @fastify/rate-limit. It is
+  // opt-in: with no `rateLimit` option no limiter is registered and these
+  // routes behave exactly as in earlier releases. When enabled it lives in its
+  // own encapsulated context so it never touches the app's other routes. If
+  // the app already registered @fastify/rate-limit (for example with a shared
+  // Redis store), its instance enforces our per-route limit instead.
   const limit: RateLimitOptions | false =
-    options.rateLimit === false ? false : { ...DEFAULT_AUTH_RATE_LIMIT, ...options.rateLimit }
+    options.rateLimit === true
+      ? { ...DEFAULT_AUTH_RATE_LIMIT }
+      : typeof options.rateLimit === 'object' && options.rateLimit !== null
+        ? { ...DEFAULT_AUTH_RATE_LIMIT, ...options.rateLimit }
+        : false
   await fastify.register(async (auth) => {
     if (limit && !auth.hasDecorator('rateLimit')) {
       await auth.register(rateLimit, { global: false })
