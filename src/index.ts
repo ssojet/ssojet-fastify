@@ -10,6 +10,7 @@ export { claimEquals, claimIncludes, requiresAuth } from './guards.js'
 export { ssojet } from './plugin.js'
 export { getAccessToken } from './token.js'
 export type {
+  LogoutOptions,
   SessionResponse,
   SSOJetContextValue,
   SSOJetDecorator,

@@ -1,5 +1,5 @@
 import { CallbackError, SSOJetClient } from '@ssojet/server-js'
-import type { FastifyPluginAsync, FastifyReply } from 'fastify'
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import fp from 'fastify-plugin'
 import { resolveConfigInput } from './config.js'
 import {
@@ -10,6 +10,13 @@ import {
   writeSessionCookie,
   writeTransactionCookie,
 } from './cookies.js'
+import {
+  isFormContentType,
+  isSameOriginRequest,
+  MAX_LOGOUT_BODY_BYTES,
+  returnToFromForm,
+  warnGetLogoutOnce,
+} from './logout.js'
 import type { SessionResponse, SsojetOptions } from './types.js'
 
 /** Claims that are protocol plumbing, not user data. Never sent to the browser. */
@@ -119,9 +126,16 @@ const ssojetPlugin: FastifyPluginAsync<SsojetOptions> = async (fastify, options)
     }
   })
 
-  fastify.get('/auth/logout', async (request, reply) => {
-    const query = request.query as Record<string, unknown>
-    const returnTo = str(query.returnTo)
+  const appOrigin = new URL(client.config.appBaseUrl).origin
+  const allowGetLogout = options.logout?.allowGet ?? true
+  const warnOnGetLogout = options.logout?.warnOnGet ?? true
+
+  async function logout(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    returnTo: string | undefined,
+    status: 302 | 303,
+  ) {
     try {
       const idToken = request.ssojet.session?.idToken
       const { redirectTo } = await client.logout({
@@ -130,11 +144,55 @@ const ssojetPlugin: FastifyPluginAsync<SsojetOptions> = async (fastify, options)
       })
       clearSessionCookie(request, reply, secure)
       clearTransactionCookie(reply, secure)
-      return noStore(reply).redirect(redirectTo, 302)
+      return noStore(reply).redirect(redirectTo, status)
     } catch (err) {
       request.log.error({ err }, 'ssojet: logout failed')
       return noStore(reply).code(500).send({ error: 'logout_failed' })
     }
+  }
+
+  fastify.get('/auth/logout', async (request, reply) => {
+    if (!allowGetLogout) {
+      return noStore(reply).header('allow', 'POST').code(405).send({ error: 'method_not_allowed' })
+    }
+    if (warnOnGetLogout) warnGetLogoutOnce()
+    const query = request.query as Record<string, unknown>
+    return logout(request, reply, str(query.returnTo), 302)
+  })
+
+  // POST /auth/logout lives in its own encapsulated context: the body parser
+  // below (any content type, at most MAX_LOGOUT_BODY_BYTES, kept as a string)
+  // applies to this route only, never to the app's routes.
+  await fastify.register(async (scope) => {
+    scope.removeAllContentTypeParsers()
+    scope.addContentTypeParser(
+      '*',
+      { parseAs: 'string', bodyLimit: MAX_LOGOUT_BODY_BYTES },
+      (_request, body, done) => done(null, body),
+    )
+    scope.post(
+      '/auth/logout',
+      {
+        bodyLimit: MAX_LOGOUT_BODY_BYTES,
+        // Same-origin check before the body is read. See logout.ts for the
+        // rules; a refused request leaves the session cookies untouched.
+        onRequest: async (request, reply) => {
+          if (!isSameOriginRequest(request.headers, appOrigin)) {
+            return noStore(reply).code(403).send({ error: 'forbidden' })
+          }
+        },
+      },
+      async (request, reply) => {
+        // returnTo from a urlencoded form field, else the query string.
+        // Bodies of any other type are accepted and ignored.
+        const fromForm =
+          isFormContentType(request.headers['content-type']) && typeof request.body === 'string'
+            ? returnToFromForm(request.body)
+            : undefined
+        const query = request.query as Record<string, unknown>
+        return logout(request, reply, fromForm ?? str(query.returnTo), 303)
+      },
+    )
   })
 
   fastify.get('/auth/session', async (request, reply): Promise<SessionResponse> => {
