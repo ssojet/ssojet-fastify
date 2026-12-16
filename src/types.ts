@@ -38,7 +38,7 @@ export interface SsojetOptions {
 
 /**
  * Options for `/auth/logout`. `POST /auth/logout` is always served and only
- * accepts same-origin requests.
+ * accepts requests from the app's own origin or from `trustedOrigins`.
  */
 export interface LogoutOptions {
   /**
@@ -54,6 +54,15 @@ export interface LogoutOptions {
    * `GET /auth/logout` is used. Defaults to `true`. Set `false` to silence it.
    */
   warnOnGet?: boolean
+  /**
+   * Extra origins allowed to POST to `/auth/logout`, for a single-page app
+   * served from another origin than this server, e.g.
+   * `['https://app.example.com']`. Exact origins only (`scheme://host[:port]`,
+   * no path or trailing slash), https unless the host is localhost. Invalid
+   * entries throw ConfigError at registration. CORS for that origin is the
+   * app's job (for example with `@fastify/cors`).
+   */
+  trustedOrigins?: string[]
 }
 
 /** Shape of `GET /auth/session`. Never contains tokens. */

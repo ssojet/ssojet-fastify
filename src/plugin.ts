@@ -12,9 +12,10 @@ import {
 } from './cookies.js'
 import {
   BodyTooLargeError,
+  isAllowedLogoutRequest,
   isFormContentType,
-  isSameOriginRequest,
   MAX_LOGOUT_BODY_BYTES,
+  parseTrustedOrigins,
   readLimitedBody,
   returnToFromForm,
   warnGetLogoutOnce,
@@ -68,6 +69,7 @@ function noStore(reply: FastifyReply): FastifyReply {
 
 const ssojetPlugin: FastifyPluginAsync<SsojetOptions> = async (fastify, options) => {
   const client = new SSOJetClient(resolveConfigInput(options, process.env))
+  const trustedOrigins = parseTrustedOrigins(options.logout?.trustedOrigins)
   const secure = client.config.appBaseUrl.startsWith('https:')
 
   fastify.decorate('ssojet', { client })
@@ -179,14 +181,14 @@ const ssojetPlugin: FastifyPluginAsync<SsojetOptions> = async (fastify, options)
   })
 
   /**
-   * POST /auth/logout. Same-origin only (see logout.ts for the rules), checked
+   * POST /auth/logout. Same-origin or trusted origins only (see logout.ts for the rules), checked
    * before the body is read; a refused request leaves the cookies untouched.
    * `returnTo` comes from a urlencoded form field, else the query string.
    * Bodies of any other type are accepted and ignored; any body over
    * MAX_LOGOUT_BODY_BYTES gets 413.
    */
   async function postLogout(request: FastifyRequest, reply: FastifyReply) {
-    if (!isSameOriginRequest(request.headers, appOrigin)) {
+    if (!isAllowedLogoutRequest(request.headers, appOrigin, trustedOrigins)) {
       return noStore(reply).code(403).send({ error: 'forbidden' })
     }
     let body: string
