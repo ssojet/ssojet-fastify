@@ -234,9 +234,9 @@ Log out with a POST form:
 
 `POST /auth/logout` answers `303 See Other` with the same redirect the GET route gives.
 `returnTo` is read from the form field, else from the query string, and goes through the same
-open-redirect check as login. The route parses its own body (any content type, at most 4 KB,
-larger bodies get `413`), so you need no form-body plugin, and your other routes' parsers are
-not changed.
+open-redirect check as login. The plugin reads the body itself (any content type, at most 4 KB,
+larger bodies get `413`), so you need no form-body plugin, and your content-type parsers are
+not used or changed.
 
 **Cross-site request protection.** The POST route only accepts requests from your own origin,
 using standard origin verification (OWASP CSRF Prevention Cheat Sheet, "Fetch Metadata" and
@@ -279,8 +279,8 @@ keeps working until then:
 <a href="/auth/logout">Log out</a>
 ```
 
-If your app registers its own `POST /auth/logout` route, Fastify now refuses to start with a
-duplicate-route error. Remove your route, or move it elsewhere.
+If your app already registers its own `POST /auth/logout` route, that route keeps working
+unchanged: the plugin only answers `POST /auth/logout` when no app route matches.
 
 ## API Reference
 
