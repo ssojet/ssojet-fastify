@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream'
 import { ConfigError } from '@ssojet/server-js'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ssojet } from '../src/index.js'
+import { type SsojetOptions, ssojet } from '../src/index.js'
 import {
   BodyTooLargeError,
   isAllowedLogoutRequest,
@@ -180,6 +180,13 @@ describe('readLimitedBody', () => {
   })
 })
 
+const POST_OPTIONS: SsojetOptions = { ...TEST_OPTIONS, logout: { handlePost: true } }
+
+/** buildApp with the SDK's POST /auth/logout turned on. */
+function postApp(options: SsojetOptions = {}): Promise<FastifyInstance> {
+  return buildApp({ ...options, logout: { handlePost: true, ...options.logout } })
+}
+
 describe('POST /auth/logout', () => {
   it.each([
     ['Sec-Fetch-Site: same-origin', { 'sec-fetch-site': 'same-origin' }],
@@ -187,7 +194,7 @@ describe('POST /auth/logout', () => {
     ['a same-origin Origin', { origin: APP_BASE_URL }],
     ['a same-origin Referer', { referer: `${APP_BASE_URL}/account` }],
   ])('logs out and redirects 303 with %s', async (_name, headers) => {
-    app = await buildApp()
+    app = await postApp()
     const { cookie } = await logIn(app, idp)
     const res = await post('/auth/logout', { ...headers, cookie })
     expect(res.statusCode).toBe(303)
@@ -205,7 +212,7 @@ describe('POST /auth/logout', () => {
     ['a cross-site Referer', { referer: 'https://evil.com/page' }],
     ['no origin headers', {}],
   ])('refuses %s with 403 and leaves the session alone', async (_name, headers) => {
-    app = await buildApp()
+    app = await postApp()
     const { cookie } = await logIn(app, idp)
     const res = await post('/auth/logout', { ...headers, ...FORM, cookie }, 'returnTo=%2Fbye')
     expect(res.statusCode).toBe(403)
@@ -217,20 +224,20 @@ describe('POST /auth/logout', () => {
   })
 
   it('reads returnTo from a urlencoded form field', async () => {
-    app = await buildApp()
+    app = await postApp()
     const res = await post('/auth/logout', { origin: APP_BASE_URL, ...FORM }, 'returnTo=%2Fgoodbye')
     expect(res.statusCode).toBe(303)
     expect(res.headers.location).toBe(`${APP_BASE_URL}/goodbye`)
   })
 
   it('reads returnTo from the query string', async () => {
-    app = await buildApp()
+    app = await postApp()
     const res = await post('/auth/logout?returnTo=%2Fgoodbye', { origin: APP_BASE_URL })
     expect(res.headers.location).toBe(`${APP_BASE_URL}/goodbye`)
   })
 
   it('prefers the form field over the query string', async () => {
-    app = await buildApp()
+    app = await postApp()
     const res = await post(
       '/auth/logout?returnTo=%2Fquery',
       { origin: APP_BASE_URL, ...FORM },
@@ -242,7 +249,7 @@ describe('POST /auth/logout', () => {
   it.each(['https://evil.com', '//evil.com', '/\\evil.com', 'javascript:alert(1)'])(
     'collapses a hostile returnTo (%s) to /',
     async (returnTo) => {
-      app = await buildApp()
+      app = await postApp()
       const form = await post(
         '/auth/logout',
         { origin: APP_BASE_URL, ...FORM },
@@ -258,7 +265,7 @@ describe('POST /auth/logout', () => {
   )
 
   it('ignores a repeated returnTo form field', async () => {
-    app = await buildApp()
+    app = await postApp()
     const res = await post(
       '/auth/logout',
       { origin: APP_BASE_URL, ...FORM },
@@ -268,7 +275,7 @@ describe('POST /auth/logout', () => {
   })
 
   it('accepts an empty body, an empty form and other content types', async () => {
-    app = await buildApp()
+    app = await postApp()
     expect((await post('/auth/logout', { origin: APP_BASE_URL })).statusCode).toBe(303)
     expect((await post('/auth/logout', { origin: APP_BASE_URL, ...FORM }, '')).statusCode).toBe(303)
     const json = await post('/auth/logout', { origin: APP_BASE_URL }, { returnTo: '/ignored' })
@@ -283,7 +290,7 @@ describe('POST /auth/logout', () => {
   })
 
   it('refuses a body over the size cap with 413', async () => {
-    app = await buildApp()
+    app = await postApp()
     const { cookie } = await logIn(app, idp)
     const res = await post(
       '/auth/logout',
@@ -296,7 +303,7 @@ describe('POST /auth/logout', () => {
 
   it('leaves body parsing on the app’s own routes unchanged', async () => {
     app = Fastify()
-    await app.register(ssojet, TEST_OPTIONS)
+    await app.register(ssojet, POST_OPTIONS)
     app.post('/echo', async (request) => request.body)
     const big = { pad: 'a'.repeat(10_000) }
     const res = await app.inject({ method: 'POST', url: '/echo', payload: big })
@@ -308,7 +315,7 @@ describe('POST /auth/logout', () => {
 
   it('leaves an app-registered POST /auth/logout in charge: the app starts and its handler answers', async () => {
     app = Fastify()
-    await app.register(ssojet, TEST_OPTIONS)
+    await app.register(ssojet, POST_OPTIONS)
     app.post('/auth/logout', async () => ({ handledBy: 'app' }))
     await app.ready()
     const res = await post('/auth/logout', { origin: 'https://evil.com' })
@@ -333,7 +340,7 @@ describe('POST /auth/logout', () => {
       notFound++
       return reply.code(404).send({ custom: true })
     })
-    await app.register(ssojet, TEST_OPTIONS)
+    await app.register(ssojet, POST_OPTIONS)
     const res = await post('/auth/logout?x=1', { origin: APP_BASE_URL, ...FORM }, 'returnTo=%2Fbye')
     expect(res.statusCode).toBe(303)
     expect(res.headers.location).toBe(`${APP_BASE_URL}/bye`)
@@ -342,7 +349,7 @@ describe('POST /auth/logout', () => {
   })
 
   it('does not handle other paths or methods', async () => {
-    app = await buildApp()
+    app = await postApp()
     expect((await post('/auth/logout/x', { origin: APP_BASE_URL })).statusCode).toBe(404)
     const put = await app.inject({
       method: 'PUT',
@@ -354,7 +361,7 @@ describe('POST /auth/logout', () => {
 
   it('redirects to the IdP end_session_endpoint when advertised', async () => {
     idp.supportsEndSession = true
-    app = await buildApp()
+    app = await postApp()
     const { cookie } = await logIn(app, idp)
     const res = await post(
       '/auth/logout',
@@ -371,7 +378,7 @@ describe('POST /auth/logout', () => {
 
   it('returns a generic 500 when discovery fails', async () => {
     idp.discoveryFails = true
-    app = await buildApp()
+    app = await postApp()
     const res = await post('/auth/logout', { origin: APP_BASE_URL })
     expect(res.statusCode).toBe(500)
     expect(res.json()).toEqual({ error: 'logout_failed' })
@@ -382,10 +389,10 @@ describe('POST /auth/logout', () => {
 
     it('fails registration with ConfigError for an invalid entry', async () => {
       await expect(
-        buildApp({ logout: { trustedOrigins: ['https://app.example.com/'] } }),
+        postApp({ logout: { trustedOrigins: ['https://app.example.com/'] } }),
       ).rejects.toThrow(ConfigError)
       await expect(
-        buildApp({ logout: { trustedOrigins: ['http://app.example.com'] } }),
+        postApp({ logout: { trustedOrigins: ['http://app.example.com'] } }),
       ).rejects.toThrow('logout.trustedOrigins: "http://app.example.com" is not an origin')
     })
 
@@ -418,7 +425,7 @@ describe('POST /auth/logout', () => {
         { 'sec-fetch-site': 'cross-site', referer: `${SPA}/x` },
       ],
     ])('refuses %s with 403 and leaves the session alone', async (_name, headers) => {
-      app = await buildApp({ logout: { trustedOrigins: [SPA] } })
+      app = await postApp({ logout: { trustedOrigins: [SPA] } })
       const { cookie } = await logIn(app, idp)
       const res = await post('/auth/logout', { ...headers, cookie })
       expect(res.statusCode).toBe(403)
@@ -426,7 +433,7 @@ describe('POST /auth/logout', () => {
     })
 
     it('still accepts the app’s own origin', async () => {
-      app = await buildApp({ logout: { trustedOrigins: [SPA] } })
+      app = await postApp({ logout: { trustedOrigins: [SPA] } })
       expect((await post('/auth/logout', { origin: APP_BASE_URL })).statusCode).toBe(303)
     })
   })
@@ -437,9 +444,72 @@ describe('POST /auth/logout', () => {
   })
 
   it('does not print the GET deprecation warning', async () => {
-    app = await buildApp({ logout: { warnOnGet: true } })
+    app = await postApp({ logout: { warnOnGet: true } })
     await post('/auth/logout', { origin: APP_BASE_URL })
     expect(warn).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /auth/logout with default options', () => {
+  async function notFoundOnMain() {
+    const bare = Fastify()
+    const res = await bare.inject({
+      method: 'POST',
+      url: '/auth/logout',
+      headers: { origin: APP_BASE_URL },
+    })
+    await bare.close()
+    return res
+  }
+
+  it('backward compatibility: reaches Fastify’s not-found handler, as without the plugin', async () => {
+    const expected = await notFoundOnMain()
+    app = await buildApp()
+    const { cookie } = await logIn(app, idp)
+    const res = await post(
+      '/auth/logout',
+      { origin: APP_BASE_URL, ...FORM, cookie },
+      'returnTo=%2Fbye',
+    )
+    expect(res.statusCode).toBe(404)
+    expect(res.statusCode).toBe(expected.statusCode)
+    expect(res.json()).toEqual(expected.json())
+    expect(res.headers['set-cookie']).toBeUndefined()
+    const me = await app.inject({ url: '/auth/session', headers: { cookie } })
+    expect(me.json().isAuthenticated).toBe(true)
+  })
+
+  it('reaches the app’s custom not-found handler', async () => {
+    app = Fastify()
+    app.setNotFoundHandler((_request, reply) => reply.code(404).send({ custom: true }))
+    await app.register(ssojet, TEST_OPTIONS)
+    const res = await post('/auth/logout', { origin: APP_BASE_URL })
+    expect(res.statusCode).toBe(404)
+    expect(res.json()).toEqual({ custom: true })
+  })
+
+  it('leaves an app-registered POST /auth/logout in charge', async () => {
+    app = Fastify()
+    await app.register(ssojet, TEST_OPTIONS)
+    app.post('/auth/logout', async () => ({ handledBy: 'app' }))
+    const res = await post('/auth/logout', { origin: APP_BASE_URL })
+    expect(res.json()).toEqual({ handledBy: 'app' })
+  })
+
+  it('stays off with handlePost: false', async () => {
+    app = await buildApp({ logout: { handlePost: false } })
+    expect((await post('/auth/logout', { origin: APP_BASE_URL })).statusCode).toBe(404)
+  })
+
+  it('is served with allowGet: false and an explicit handlePost: true', async () => {
+    app = await buildApp({ logout: { allowGet: false, handlePost: true } })
+    expect((await post('/auth/logout', { origin: APP_BASE_URL })).statusCode).toBe(303)
+  })
+
+  it('refuses allowGet: false with handlePost: false at registration', async () => {
+    await expect(buildApp({ logout: { allowGet: false, handlePost: false } })).rejects.toThrow(
+      ConfigError,
+    )
   })
 })
 

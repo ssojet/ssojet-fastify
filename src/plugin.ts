@@ -1,4 +1,4 @@
-import { CallbackError, SSOJetClient } from '@ssojet/server-js'
+import { CallbackError, ConfigError, SSOJetClient } from '@ssojet/server-js'
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import fp from 'fastify-plugin'
 import { resolveConfigInput } from './config.js'
@@ -70,6 +70,18 @@ function noStore(reply: FastifyReply): FastifyReply {
 const ssojetPlugin: FastifyPluginAsync<SsojetOptions> = async (fastify, options) => {
   const client = new SSOJetClient(resolveConfigInput(options, process.env))
   const trustedOrigins = parseTrustedOrigins(options.logout?.trustedOrigins)
+  const allowGetLogout = options.logout?.allowGet ?? true
+  const warnOnGetLogout = options.logout?.warnOnGet ?? false
+  // Off by default in 0.x so POST /auth/logout reaches the app (or its
+  // not-found handler) exactly as before. Turning GET off without saying
+  // otherwise implies the POST route.
+  const servePostLogout = options.logout?.handlePost ?? !allowGetLogout
+  if (!allowGetLogout && !servePostLogout) {
+    throw new ConfigError(
+      'logout.allowGet: false with logout.handlePost: false leaves no logout route. ' +
+        'Set logout.handlePost to true.',
+    )
+  }
   const secure = client.config.appBaseUrl.startsWith('https:')
 
   fastify.decorate('ssojet', { client })
@@ -96,6 +108,7 @@ const ssojetPlugin: FastifyPluginAsync<SsojetOptions> = async (fastify, options)
     // hit a duplicate-route error at startup. onRequest runs before any
     // content-type parser, so the body is read here, capped.
     if (
+      servePostLogout &&
       request.method === 'POST' &&
       request.routeOptions.url === undefined &&
       request.url.split('?')[0] === '/auth/logout'
@@ -147,8 +160,6 @@ const ssojetPlugin: FastifyPluginAsync<SsojetOptions> = async (fastify, options)
   })
 
   const appOrigin = new URL(client.config.appBaseUrl).origin
-  const allowGetLogout = options.logout?.allowGet ?? true
-  const warnOnGetLogout = options.logout?.warnOnGet ?? false
 
   async function logout(
     request: FastifyRequest,

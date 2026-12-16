@@ -37,8 +37,8 @@ export interface SsojetOptions {
 }
 
 /**
- * Options for `/auth/logout`. `POST /auth/logout` is always served and only
- * accepts requests from the app's own origin or from `trustedOrigins`.
+ * Options for `/auth/logout`. When served, `POST /auth/logout` only accepts
+ * requests from the app's own origin or from `trustedOrigins`.
  */
 export interface LogoutOptions {
   /**
@@ -55,6 +55,14 @@ export interface LogoutOptions {
    * unchanged for existing apps. Set `true` to be reminded to migrate.
    */
   warnOnGet?: boolean
+  /**
+   * Serve `POST /auth/logout` (same-origin requests only, `303` redirect).
+   * Defaults to `false` in this release, so a POST to that path reaches the
+   * app's own route or not-found handler as before. Defaults to `true` when
+   * `allowGet` is `false`; `allowGet: false` with `handlePost: false` throws
+   * ConfigError at registration. The next major version will default this to `true`.
+   */
+  handlePost?: boolean
   /**
    * Extra origins allowed to POST to `/auth/logout`, for a single-page app
    * served from another origin than this server, e.g.
