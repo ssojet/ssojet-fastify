@@ -31,12 +31,32 @@ async function hit(url: string, times: number, ip = '203.0.113.7') {
 }
 
 describe('auth route rate limit', () => {
-  it('defaults to 60 requests a minute per client on each auth route', async () => {
-    expect(DEFAULT_AUTH_RATE_LIMIT).toEqual({ max: 60, timeWindow: '1 minute' })
+  it('is off by default: no 429 and no rate-limit headers, however many requests', async () => {
     app = await buildApp()
+    for (const url of ['/auth/login', '/auth/callback?code=x&state=y']) {
+      for (let i = 0; i < 100; i++) {
+        const res = await app.inject({ url, remoteAddress: '203.0.113.7' })
+        expect(res.statusCode).not.toBe(429)
+        expect(res.headers['retry-after']).toBeUndefined()
+        for (const name of Object.keys(res.headers)) {
+          expect(name).not.toMatch(/^x-ratelimit-/)
+        }
+      }
+    }
+  })
+
+  it('rateLimit: true uses 60 requests a minute per client on each auth route', async () => {
+    expect(DEFAULT_AUTH_RATE_LIMIT).toEqual({ max: 60, timeWindow: '1 minute' })
+    app = await buildApp({ rateLimit: true })
     const codes = await hit('/auth/login', 61)
     expect(codes.slice(0, 60).every((c) => c === 302)).toBe(true)
     expect(codes[60]).toBe(429)
+  })
+
+  it('fills fields left out of a rateLimit object from the defaults', async () => {
+    app = await buildApp({ rateLimit: { keyGenerator: () => 'everyone' } })
+    const res = await app.inject({ url: '/auth/login', remoteAddress: '203.0.113.7' })
+    expect(res.headers['x-ratelimit-limit']).toBe('60')
   })
 
   it('answers 429 with Retry-After once a client is over the limit', async () => {
@@ -76,7 +96,7 @@ describe('auth route rate limit', () => {
     expect(await hit('/auth/session', 5)).toEqual([200, 200, 200, 200, 200])
   })
 
-  it('can be turned off', async () => {
+  it('stays off with rateLimit: false', async () => {
     app = await buildApp({ rateLimit: false })
     const codes = await hit('/auth/login', 70)
     expect(codes.every((c) => c === 302)).toBe(true)
