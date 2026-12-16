@@ -1,7 +1,14 @@
+import type { IncomingMessage } from 'node:http'
+import { PassThrough } from 'node:stream'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ssojet } from '../src/index.js'
-import { isSameOriginRequest, resetGetLogoutWarning } from '../src/logout.js'
+import {
+  BodyTooLargeError,
+  isSameOriginRequest,
+  readLimitedBody,
+  resetGetLogoutWarning,
+} from '../src/logout.js'
 import {
   APP_BASE_URL,
   buildApp,
@@ -65,6 +72,44 @@ describe('isSameOriginRequest', () => {
     [{}, false],
   ])('%j -> %s', (headers, expected) => {
     expect(isSameOriginRequest(headers, origin)).toBe(expected)
+  })
+})
+
+describe('readLimitedBody', () => {
+  function stream(headers: Record<string, string> = {}) {
+    const s = new PassThrough() as PassThrough & { headers: Record<string, string> }
+    s.headers = headers
+    return s
+  }
+  const read = (s: ReturnType<typeof stream>, limit: number) =>
+    readLimitedBody(s as unknown as IncomingMessage, limit)
+
+  it('reads a body under the limit', async () => {
+    const s = stream()
+    const body = read(s, 10)
+    s.end('abc')
+    await expect(body).resolves.toBe('abc')
+  })
+
+  it('rejects a declared Content-Length over the limit without reading', async () => {
+    await expect(read(stream({ 'content-length': '11' }), 10)).rejects.toBeInstanceOf(
+      BodyTooLargeError,
+    )
+  })
+
+  it('rejects a streamed (chunked) body once it passes the limit', async () => {
+    const s = stream()
+    const body = read(s, 10)
+    s.write('123456')
+    s.write('7890123')
+    await expect(body).rejects.toBeInstanceOf(BodyTooLargeError)
+  })
+
+  it('rejects on a stream error', async () => {
+    const s = stream()
+    const body = read(s, 10)
+    s.destroy(new Error('aborted'))
+    await expect(body).rejects.toThrow('aborted')
   })
 })
 
@@ -192,6 +237,52 @@ describe('POST /auth/logout', () => {
     expect(res.json()).toEqual(big)
     const form = await app.inject({ method: 'POST', url: '/echo', headers: FORM, payload: 'a=1' })
     expect(form.statusCode).toBe(415)
+  })
+
+  it('leaves an app-registered POST /auth/logout in charge: the app starts and its handler answers', async () => {
+    app = Fastify()
+    await app.register(ssojet, TEST_OPTIONS)
+    app.post('/auth/logout', async () => ({ handledBy: 'app' }))
+    await app.ready()
+    const res = await post('/auth/logout', { origin: 'https://evil.com' })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ handledBy: 'app' })
+    expect(findCookie(res, '__ssojet_session')).toBeUndefined()
+  })
+
+  it('runs before any app content-type parser and before a custom not-found handler', async () => {
+    app = Fastify()
+    let parsed = 0
+    let notFound = 0
+    app.addContentTypeParser(
+      'application/x-www-form-urlencoded',
+      { parseAs: 'string' },
+      (_request, body, done) => {
+        parsed++
+        done(null, body)
+      },
+    )
+    app.setNotFoundHandler((_request, reply) => {
+      notFound++
+      return reply.code(404).send({ custom: true })
+    })
+    await app.register(ssojet, TEST_OPTIONS)
+    const res = await post('/auth/logout?x=1', { origin: APP_BASE_URL, ...FORM }, 'returnTo=%2Fbye')
+    expect(res.statusCode).toBe(303)
+    expect(res.headers.location).toBe(`${APP_BASE_URL}/bye`)
+    expect(parsed).toBe(0)
+    expect(notFound).toBe(0)
+  })
+
+  it('does not handle other paths or methods', async () => {
+    app = await buildApp()
+    expect((await post('/auth/logout/x', { origin: APP_BASE_URL })).statusCode).toBe(404)
+    const put = await app.inject({
+      method: 'PUT',
+      url: '/auth/logout',
+      headers: { origin: APP_BASE_URL },
+    })
+    expect(put.statusCode).toBe(404)
   })
 
   it('redirects to the IdP end_session_endpoint when advertised', async () => {
