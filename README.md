@@ -173,7 +173,7 @@ Every option is optional. Missing ones are read from the environment. Options wi
 | `authorizationParams` | | Static extra parameters sent on every login request. A key set here wins over the same key forwarded from the `/auth/login` query |
 | `clockToleranceSec` | | Default 60 |
 | `sessionTtlSec` | | Default 86400 (24 h) |
-| `logout` | | `{ allowGet?: boolean, warnOnGet?: boolean }`, both default `true`. See [Logout](#logout) |
+| `logout` | | `{ allowGet?: boolean, warnOnGet?: boolean, trustedOrigins?: string[] }`. `allowGet` and `warnOnGet` default to `true`. See [Logout](#logout) |
 
 A missing required value makes `register()` fail with a `ConfigError` that names the variable.
 
@@ -238,17 +238,34 @@ open-redirect check as login. The plugin reads the body itself (any content type
 larger bodies get `413`), so you need no form-body plugin, and your content-type parsers are
 not used or changed.
 
-**Cross-site request protection.** The POST route only accepts requests from your own origin,
-using standard origin verification (OWASP CSRF Prevention Cheat Sheet, "Fetch Metadata" and
+**Cross-site request protection.** The POST route only accepts requests from your own origin (or
+from `logout.trustedOrigins`), using standard origin verification (OWASP CSRF Prevention Cheat Sheet, "Fetch Metadata" and
 "Verifying Origin With Standard Headers"):
 
-1. `Sec-Fetch-Site: same-origin` or `none` is accepted; any other value is refused.
-2. Without it, `Origin` must equal the origin of `APP_BASE_URL`.
-3. With neither header, `Referer` must be on the origin of `APP_BASE_URL`.
+1. `Sec-Fetch-Site: same-origin` or `none` is accepted. Any other value (`same-site`,
+   `cross-site`) is refused unless `Origin` is one of `logout.trustedOrigins`.
+2. Without it, `Origin` must equal the origin of `APP_BASE_URL` or a trusted origin.
+3. With neither header, `Referer` must be on the origin of `APP_BASE_URL` or a trusted origin.
 4. Otherwise the answer is `403` and the session is left alone.
 
 No CSRF token is needed: browsers set these headers and page scripts cannot forge them. Behind a
 proxy, `APP_BASE_URL` must be the public URL users see.
+
+**A single-page app on another origin.** If your frontend is served from a different origin than
+this server (for example `https://app.example.com` calling `https://api.example.com`), list it so
+it can log out with POST once GET is turned off:
+
+```ts
+await app.register(ssojet, {
+  logout: { allowGet: false, trustedOrigins: ['https://app.example.com'] },
+})
+```
+
+Entries must be exact origins: `scheme://host[:port]`, no path or trailing slash, and `https`
+unless the host is `localhost`, `127.0.0.1` or `[::1]` (for example `http://localhost:5173`). An
+invalid entry fails registration with `ConfigError`. A form post from that origin needs no CORS;
+a `fetch()` with credentials does, and CORS is the app's job (for example with `@fastify/cors`
+and `credentials: true` for that origin only).
 
 ### GET logout is deprecated
 
@@ -269,6 +286,7 @@ await app.register(ssojet, {
 |---|---|---|
 | `logout.allowGet` | `true` | Serve `GET /auth/logout`. When `false`, GET answers `405` with `Allow: POST` |
 | `logout.warnOnGet` | `true` | Print the one-time deprecation warning when GET is used |
+| `logout.trustedOrigins` | `[]` | Extra exact origins allowed to `POST /auth/logout`, for a frontend on another origin |
 
 **Migrating.** Replace logout links with the form above, then set `logout: { allowGet: false }`.
 The next major version will default `allowGet` to `false`. A deprecated link looks like this and
