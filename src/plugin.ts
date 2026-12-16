@@ -148,7 +148,7 @@ const ssojetPlugin: FastifyPluginAsync<SsojetOptions> = async (fastify, options)
 
   const appOrigin = new URL(client.config.appBaseUrl).origin
   const allowGetLogout = options.logout?.allowGet ?? true
-  const warnOnGetLogout = options.logout?.warnOnGet ?? true
+  const warnOnGetLogout = options.logout?.warnOnGet ?? false
 
   async function logout(
     request: FastifyRequest,

@@ -173,7 +173,7 @@ Every option is optional. Missing ones are read from the environment. Options wi
 | `authorizationParams` | | Static extra parameters sent on every login request. A key set here wins over the same key forwarded from the `/auth/login` query |
 | `clockToleranceSec` | | Default 60 |
 | `sessionTtlSec` | | Default 86400 (24 h) |
-| `logout` | | `{ allowGet?: boolean, warnOnGet?: boolean, trustedOrigins?: string[] }`. `allowGet` and `warnOnGet` default to `true`. See [Logout](#logout) |
+| `logout` | | `{ allowGet?: boolean, warnOnGet?: boolean, trustedOrigins?: string[] }`. `allowGet` defaults to `true`, `warnOnGet` to `false`. See [Logout](#logout) |
 
 A missing required value makes `register()` fail with a `ConfigError` that names the variable.
 
@@ -271,13 +271,15 @@ and `credentials: true` for that origin only).
 
 `GET /auth/logout` still works exactly as before, so existing `<a href="/auth/logout">` links keep
 working. It is deprecated because any other site can log your users out with it (for example with
-an `<img>` tag). The first GET logout in a process prints one `console.warn`.
+an `<img>` tag). Set `logout: { warnOnGet: true }` to have the first GET logout in a process print
+one `console.warn` as a reminder to migrate. It is off by default, so your log output does not
+change.
 
 ```ts
 await app.register(ssojet, {
   logout: {
     allowGet: false, // GET /auth/logout answers 405 with `Allow: POST`
-    // warnOnGet: false, // or keep GET and silence the warning
+    // warnOnGet: true, // or keep GET and print a one-time reminder
   },
 })
 ```
@@ -285,7 +287,7 @@ await app.register(ssojet, {
 | Option | Default | Effect |
 |---|---|---|
 | `logout.allowGet` | `true` | Serve `GET /auth/logout`. When `false`, GET answers `405` with `Allow: POST` |
-| `logout.warnOnGet` | `true` | Print the one-time deprecation warning when GET is used |
+| `logout.warnOnGet` | `false` | Print a one-time deprecation warning when GET is used |
 | `logout.trustedOrigins` | `[]` | Extra exact origins allowed to `POST /auth/logout`, for a frontend on another origin |
 
 **Migrating.** Replace logout links with the form above, then set `logout: { allowGet: false }`.

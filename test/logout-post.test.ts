@@ -437,7 +437,7 @@ describe('POST /auth/logout', () => {
   })
 
   it('does not print the GET deprecation warning', async () => {
-    app = await buildApp()
+    app = await buildApp({ logout: { warnOnGet: true } })
     await post('/auth/logout', { origin: APP_BASE_URL })
     expect(warn).not.toHaveBeenCalled()
   })
@@ -464,12 +464,20 @@ describe('GET /auth/logout', () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
-  it('warns once per process, with no user data', async () => {
+  it('prints nothing by default', async () => {
     app = await buildApp()
+    const { cookie } = await logIn(app, idp)
+    const res = await app.inject({ url: '/auth/logout', headers: { cookie } })
+    expect(res.statusCode).toBe(302)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('warns once per process with warnOnGet: true, with no user data', async () => {
+    app = await buildApp({ logout: { warnOnGet: true } })
     const { cookie } = await logIn(app, idp)
     await app.inject({ url: '/auth/logout?returnTo=%2Fsecret-path', headers: { cookie } })
     await app.inject('/auth/logout')
-    const second = await buildApp()
+    const second = await buildApp({ logout: { warnOnGet: true } })
     await second.inject('/auth/logout')
     await second.close()
     expect(warn).toHaveBeenCalledTimes(1)
@@ -480,7 +488,7 @@ describe('GET /auth/logout', () => {
     expect(message).not.toContain('__ssojet_session')
   })
 
-  it('can be silenced with warnOnGet: false', async () => {
+  it('stays silent with warnOnGet: false', async () => {
     app = await buildApp({ logout: { warnOnGet: false } })
     const res = await app.inject('/auth/logout')
     expect(res.statusCode).toBe(302)
