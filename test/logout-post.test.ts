@@ -1,11 +1,13 @@
 import type { IncomingMessage } from 'node:http'
 import { PassThrough } from 'node:stream'
+import { ConfigError } from '@ssojet/server-js'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ssojet } from '../src/index.js'
 import {
   BodyTooLargeError,
-  isSameOriginRequest,
+  isAllowedLogoutRequest,
+  parseTrustedOrigins,
   readLimitedBody,
   resetGetLogoutWarning,
 } from '../src/logout.js'
@@ -51,7 +53,7 @@ function post(
   return app.inject({ method: 'POST', url, headers, ...(payload !== undefined ? { payload } : {}) })
 }
 
-describe('isSameOriginRequest', () => {
+describe('isAllowedLogoutRequest', () => {
   const origin = 'https://myapp.com'
   it.each([
     [{ 'sec-fetch-site': 'same-origin' }, true],
@@ -71,7 +73,72 @@ describe('isSameOriginRequest', () => {
     [{ origin: [origin, origin] }, false],
     [{}, false],
   ])('%j -> %s', (headers, expected) => {
-    expect(isSameOriginRequest(headers, origin)).toBe(expected)
+    expect(isAllowedLogoutRequest(headers, origin)).toBe(expected)
+  })
+})
+
+describe('isAllowedLogoutRequest with trusted origins', () => {
+  const origin = 'https://myapp.com'
+  const spa = 'https://app.example.com'
+  const trusted = new Set([spa])
+  it.each([
+    [{ 'sec-fetch-site': 'cross-site', origin: spa }, true],
+    [{ 'sec-fetch-site': 'same-site', origin: spa }, true],
+    [{ 'sec-fetch-site': 'cross-site', origin: 'https://evil.com' }, false],
+    [{ 'sec-fetch-site': 'cross-site', origin: 'null' }, false],
+    [{ 'sec-fetch-site': 'cross-site' }, false],
+    [{ 'sec-fetch-site': 'cross-site', origin }, false],
+    [{ 'sec-fetch-site': 'cross-site', referer: `${spa}/x` }, false],
+    [{ origin: spa }, true],
+    [{ origin: 'https://app.example.com:443' }, true],
+    [{ origin }, true],
+    [{ origin: 'https://evil.com' }, false],
+    [{ referer: `${spa}/account` }, true],
+    [{ referer: 'https://evil.com/' }, false],
+    [{}, false],
+  ])('%j -> %s', (headers, expected) => {
+    expect(isAllowedLogoutRequest(headers, origin, trusted)).toBe(expected)
+  })
+})
+
+describe('parseTrustedOrigins', () => {
+  it('accepts https origins and http on localhost', () => {
+    expect(
+      parseTrustedOrigins([
+        'https://app.example.com',
+        'https://app.example.com:8443',
+        'http://localhost:5173',
+        'http://127.0.0.1:3000',
+        'http://[::1]:3000',
+      ]),
+    ).toEqual(
+      new Set([
+        'https://app.example.com',
+        'https://app.example.com:8443',
+        'http://localhost:5173',
+        'http://127.0.0.1:3000',
+        'http://[::1]:3000',
+      ]),
+    )
+    expect(parseTrustedOrigins(undefined)).toEqual(new Set())
+    expect(parseTrustedOrigins([])).toEqual(new Set())
+  })
+
+  it.each([
+    'https://app.example.com/',
+    'https://app.example.com/path',
+    'https://app.example.com?x=1',
+    'https://user:pw@app.example.com',
+    'https://APP.example.com',
+    'https://app.example.com:443',
+    'http://app.example.com',
+    'app.example.com',
+    'not a url',
+    '',
+    '*',
+  ])('rejects %j with ConfigError naming it', (entry) => {
+    expect(() => parseTrustedOrigins([entry])).toThrow(ConfigError)
+    expect(() => parseTrustedOrigins([entry])).toThrow(`"${entry}" is not an origin`)
   })
 })
 
@@ -308,6 +375,60 @@ describe('POST /auth/logout', () => {
     const res = await post('/auth/logout', { origin: APP_BASE_URL })
     expect(res.statusCode).toBe(500)
     expect(res.json()).toEqual({ error: 'logout_failed' })
+  })
+
+  describe('logout.trustedOrigins', () => {
+    const SPA = 'https://app.example.com'
+
+    it('fails registration with ConfigError for an invalid entry', async () => {
+      await expect(
+        buildApp({ logout: { trustedOrigins: ['https://app.example.com/'] } }),
+      ).rejects.toThrow(ConfigError)
+      await expect(
+        buildApp({ logout: { trustedOrigins: ['http://app.example.com'] } }),
+      ).rejects.toThrow('logout.trustedOrigins: "http://app.example.com" is not an origin')
+    })
+
+    it.each([
+      [
+        'Sec-Fetch-Site: cross-site and a trusted Origin',
+        { 'sec-fetch-site': 'cross-site', origin: SPA },
+      ],
+      [
+        'Sec-Fetch-Site: same-site and a trusted Origin',
+        { 'sec-fetch-site': 'same-site', origin: SPA },
+      ],
+      ['a trusted Origin only', { origin: SPA }],
+      ['a trusted Referer only', { referer: `${SPA}/account` }],
+    ])('logs out and redirects 303 with %s', async (_name, headers) => {
+      app = await buildApp({ logout: { allowGet: false, trustedOrigins: [SPA] } })
+      const { cookie } = await logIn(app, idp)
+      const res = await post('/auth/logout', { ...headers, ...FORM, cookie }, 'returnTo=%2Fbye')
+      expect(res.statusCode).toBe(303)
+      expect(res.headers.location).toBe(`${APP_BASE_URL}/bye`)
+      expect(findCookie(res, '__ssojet_session')).toMatch(CLEARED)
+    })
+
+    it.each([
+      ['an untrusted Origin', { 'sec-fetch-site': 'cross-site', origin: 'https://evil.com' }],
+      ['an untrusted Origin without Sec-Fetch-Site', { origin: 'https://evil.com' }],
+      ['Sec-Fetch-Site: cross-site without Origin', { 'sec-fetch-site': 'cross-site' }],
+      [
+        'Sec-Fetch-Site: cross-site with only a trusted Referer',
+        { 'sec-fetch-site': 'cross-site', referer: `${SPA}/x` },
+      ],
+    ])('refuses %s with 403 and leaves the session alone', async (_name, headers) => {
+      app = await buildApp({ logout: { trustedOrigins: [SPA] } })
+      const { cookie } = await logIn(app, idp)
+      const res = await post('/auth/logout', { ...headers, cookie })
+      expect(res.statusCode).toBe(403)
+      expect(findCookie(res, '__ssojet_session')).toBeUndefined()
+    })
+
+    it('still accepts the app’s own origin', async () => {
+      app = await buildApp({ logout: { trustedOrigins: [SPA] } })
+      expect((await post('/auth/logout', { origin: APP_BASE_URL })).statusCode).toBe(303)
+    })
   })
 
   it('is served when GET logout is disabled', async () => {
