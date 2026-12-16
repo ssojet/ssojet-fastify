@@ -31,6 +31,7 @@ describe('plugin registration', () => {
       [
         'CallbackError',
         'ConfigError',
+        'DEFAULT_AUTH_RATE_LIMIT',
         'SSOJetError',
         'SessionError',
         'TokenError',

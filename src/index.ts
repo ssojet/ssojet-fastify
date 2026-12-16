@@ -7,7 +7,7 @@ export {
   TokenError,
 } from '@ssojet/server-js'
 export { claimEquals, claimIncludes, requiresAuth } from './guards.js'
-export { ssojet } from './plugin.js'
+export { DEFAULT_AUTH_RATE_LIMIT, ssojet } from './plugin.js'
 export { getAccessToken } from './token.js'
 export type {
   LogoutOptions,

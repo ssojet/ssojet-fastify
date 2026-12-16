@@ -1,3 +1,4 @@
+import type { RateLimitOptions } from '@fastify/rate-limit'
 import type { SessionData, SSOJetClient, SSOJetConfigInput, UserClaims } from '@ssojet/server-js'
 
 /** Value placed on `request.ssojet` for every request. */
@@ -34,6 +35,20 @@ export interface SsojetOptions {
   sessionTtlSec?: number
   /** How `/auth/logout` may be called. See {@link LogoutOptions}. */
   logout?: LogoutOptions
+  /**
+   * Rate limit for `GET /auth/login` and `GET /auth/callback`, enforced with
+   * `@fastify/rate-limit`. Default: 60 requests a minute per client IP on each
+   * route; over the limit the route answers 429. Pass `@fastify/rate-limit`
+   * route options (`max`, `timeWindow`, `keyGenerator`, ...) to change it, or
+   * `false` to turn it off when something in front of the app already limits
+   * these routes.
+   *
+   * Behind a proxy or load balancer, set Fastify's `trustProxy` so the limit
+   * is per client rather than per proxy. To share counters across instances,
+   * register `@fastify/rate-limit` yourself (with a Redis store) before this
+   * plugin: its instance then enforces this limit.
+   */
+  rateLimit?: RateLimitOptions | false
 }
 
 /**
