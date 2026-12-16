@@ -305,7 +305,9 @@ describe('POST /auth/logout', () => {
     app = Fastify()
     await app.register(ssojet, POST_OPTIONS)
     // Answers the parsed body's size, not the body itself.
-    app.post('/echo', async (request) => ({ padLength: (request.body as { pad: string }).pad.length }))
+    app.post('/echo', async (request) => ({
+      padLength: (request.body as { pad: string }).pad.length,
+    }))
     const big = { pad: 'a'.repeat(10_000) }
     const res = await app.inject({ method: 'POST', url: '/echo', payload: big })
     expect(res.statusCode).toBe(200)
