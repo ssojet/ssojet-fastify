@@ -1,0 +1,277 @@
+import Fastify, { type FastifyInstance } from 'fastify'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ssojet } from '../src/index.js'
+import { isSameOriginRequest, resetGetLogoutWarning } from '../src/logout.js'
+import {
+  APP_BASE_URL,
+  buildApp,
+  findCookie,
+  logIn,
+  resetServerJsCaches,
+  TEST_OPTIONS,
+} from './helpers.js'
+import { createMockIdp, type MockIdp } from './mock-idp.js'
+
+let idp: MockIdp
+let restore: () => void
+let app: FastifyInstance
+let warn: ReturnType<typeof vi.spyOn>
+
+const CLEARED = /Max-Age=0/
+const FORM = { 'content-type': 'application/x-www-form-urlencoded' }
+
+beforeAll(async () => {
+  idp = await createMockIdp()
+})
+beforeEach(() => {
+  resetServerJsCaches()
+  idp.reset()
+  restore = idp.install()
+  resetGetLogoutWarning()
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+})
+afterEach(async () => {
+  restore()
+  warn.mockRestore()
+  await app?.close()
+})
+
+function post(
+  url: string,
+  headers: Record<string, string> = {},
+  payload?: string | Record<string, unknown>,
+) {
+  return app.inject({ method: 'POST', url, headers, ...(payload !== undefined ? { payload } : {}) })
+}
+
+describe('isSameOriginRequest', () => {
+  const origin = 'https://myapp.com'
+  it.each([
+    [{ 'sec-fetch-site': 'same-origin' }, true],
+    [{ 'sec-fetch-site': 'none' }, true],
+    [{ 'sec-fetch-site': 'same-site' }, false],
+    [{ 'sec-fetch-site': 'cross-site' }, false],
+    [{ 'sec-fetch-site': 'cross-site', origin }, false],
+    [{ origin }, true],
+    [{ origin: 'https://myapp.com:443' }, true],
+    [{ origin: 'https://evil.com' }, false],
+    [{ origin: 'http://myapp.com' }, false],
+    [{ origin: 'null' }, false],
+    [{ origin: 'https://evil.com', referer: `${origin}/page` }, false],
+    [{ referer: `${origin}/settings?x=1` }, true],
+    [{ referer: 'https://evil.com/' }, false],
+    [{ referer: 'not a url' }, false],
+    [{ origin: [origin, origin] }, false],
+    [{}, false],
+  ])('%j -> %s', (headers, expected) => {
+    expect(isSameOriginRequest(headers, origin)).toBe(expected)
+  })
+})
+
+describe('POST /auth/logout', () => {
+  it.each([
+    ['Sec-Fetch-Site: same-origin', { 'sec-fetch-site': 'same-origin' }],
+    ['Sec-Fetch-Site: none', { 'sec-fetch-site': 'none' }],
+    ['a same-origin Origin', { origin: APP_BASE_URL }],
+    ['a same-origin Referer', { referer: `${APP_BASE_URL}/account` }],
+  ])('logs out and redirects 303 with %s', async (_name, headers) => {
+    app = await buildApp()
+    const { cookie } = await logIn(app, idp)
+    const res = await post('/auth/logout', { ...headers, cookie })
+    expect(res.statusCode).toBe(303)
+    expect(res.headers.location).toBe(`${APP_BASE_URL}/`)
+    expect(res.headers['cache-control']).toBe('no-store')
+    expect(findCookie(res, '__ssojet_session')).toMatch(CLEARED)
+    expect(findCookie(res, '__ssojet_tx')).toMatch(CLEARED)
+  })
+
+  it.each([
+    ['a cross-site Origin', { origin: 'https://evil.com' }],
+    ['Sec-Fetch-Site: cross-site', { 'sec-fetch-site': 'cross-site' }],
+    ['Sec-Fetch-Site: same-site', { 'sec-fetch-site': 'same-site' }],
+    ['Origin: null', { origin: 'null' }],
+    ['a cross-site Referer', { referer: 'https://evil.com/page' }],
+    ['no origin headers', {}],
+  ])('refuses %s with 403 and leaves the session alone', async (_name, headers) => {
+    app = await buildApp()
+    const { cookie } = await logIn(app, idp)
+    const res = await post('/auth/logout', { ...headers, ...FORM, cookie }, 'returnTo=%2Fbye')
+    expect(res.statusCode).toBe(403)
+    expect(res.json()).toEqual({ error: 'forbidden' })
+    expect(res.headers.location).toBeUndefined()
+    expect(findCookie(res, '__ssojet_session')).toBeUndefined()
+    const me = await app.inject({ url: '/auth/session', headers: { cookie } })
+    expect(me.json().isAuthenticated).toBe(true)
+  })
+
+  it('reads returnTo from a urlencoded form field', async () => {
+    app = await buildApp()
+    const res = await post('/auth/logout', { origin: APP_BASE_URL, ...FORM }, 'returnTo=%2Fgoodbye')
+    expect(res.statusCode).toBe(303)
+    expect(res.headers.location).toBe(`${APP_BASE_URL}/goodbye`)
+  })
+
+  it('reads returnTo from the query string', async () => {
+    app = await buildApp()
+    const res = await post('/auth/logout?returnTo=%2Fgoodbye', { origin: APP_BASE_URL })
+    expect(res.headers.location).toBe(`${APP_BASE_URL}/goodbye`)
+  })
+
+  it('prefers the form field over the query string', async () => {
+    app = await buildApp()
+    const res = await post(
+      '/auth/logout?returnTo=%2Fquery',
+      { origin: APP_BASE_URL, ...FORM },
+      'returnTo=%2Fform',
+    )
+    expect(res.headers.location).toBe(`${APP_BASE_URL}/form`)
+  })
+
+  it.each(['https://evil.com', '//evil.com', '/\\evil.com', 'javascript:alert(1)'])(
+    'collapses a hostile returnTo (%s) to /',
+    async (returnTo) => {
+      app = await buildApp()
+      const form = await post(
+        '/auth/logout',
+        { origin: APP_BASE_URL, ...FORM },
+        new URLSearchParams({ returnTo }).toString(),
+      )
+      expect(form.statusCode).toBe(303)
+      expect(form.headers.location).toBe(`${APP_BASE_URL}/`)
+      const query = await post(`/auth/logout?returnTo=${encodeURIComponent(returnTo)}`, {
+        origin: APP_BASE_URL,
+      })
+      expect(query.headers.location).toBe(`${APP_BASE_URL}/`)
+    },
+  )
+
+  it('ignores a repeated returnTo form field', async () => {
+    app = await buildApp()
+    const res = await post(
+      '/auth/logout',
+      { origin: APP_BASE_URL, ...FORM },
+      'returnTo=%2Fa&returnTo=%2Fb',
+    )
+    expect(res.headers.location).toBe(`${APP_BASE_URL}/`)
+  })
+
+  it('accepts an empty body, an empty form and other content types', async () => {
+    app = await buildApp()
+    expect((await post('/auth/logout', { origin: APP_BASE_URL })).statusCode).toBe(303)
+    expect((await post('/auth/logout', { origin: APP_BASE_URL, ...FORM }, '')).statusCode).toBe(303)
+    const json = await post('/auth/logout', { origin: APP_BASE_URL }, { returnTo: '/ignored' })
+    expect(json.statusCode).toBe(303)
+    expect(json.headers.location).toBe(`${APP_BASE_URL}/`)
+    const multipart = await post(
+      '/auth/logout',
+      { origin: APP_BASE_URL, 'content-type': 'multipart/form-data; boundary=x' },
+      '--x--',
+    )
+    expect(multipart.statusCode).toBe(303)
+  })
+
+  it('refuses a body over the size cap with 413', async () => {
+    app = await buildApp()
+    const { cookie } = await logIn(app, idp)
+    const res = await post(
+      '/auth/logout',
+      { origin: APP_BASE_URL, ...FORM, cookie },
+      `returnTo=%2Fx&pad=${'a'.repeat(5000)}`,
+    )
+    expect(res.statusCode).toBe(413)
+    expect(findCookie(res, '__ssojet_session')).toBeUndefined()
+  })
+
+  it('leaves body parsing on the app’s own routes unchanged', async () => {
+    app = Fastify()
+    await app.register(ssojet, TEST_OPTIONS)
+    app.post('/echo', async (request) => request.body)
+    const big = { pad: 'a'.repeat(10_000) }
+    const res = await app.inject({ method: 'POST', url: '/echo', payload: big })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual(big)
+    const form = await app.inject({ method: 'POST', url: '/echo', headers: FORM, payload: 'a=1' })
+    expect(form.statusCode).toBe(415)
+  })
+
+  it('redirects to the IdP end_session_endpoint when advertised', async () => {
+    idp.supportsEndSession = true
+    app = await buildApp()
+    const { cookie } = await logIn(app, idp)
+    const res = await post(
+      '/auth/logout',
+      { origin: APP_BASE_URL, ...FORM, cookie },
+      'returnTo=%2Fbye',
+    )
+    expect(res.statusCode).toBe(303)
+    const url = new URL(String(res.headers.location))
+    expect(`${url.origin}${url.pathname}`).toBe('https://test-tenant.auth.ssojet.com/oidc/logout')
+    expect(url.searchParams.get('post_logout_redirect_uri')).toBe(`${APP_BASE_URL}/bye`)
+    expect(url.searchParams.get('client_id')).toBe('client-abc')
+    expect(url.searchParams.get('id_token_hint')).toBeTruthy()
+  })
+
+  it('returns a generic 500 when discovery fails', async () => {
+    idp.discoveryFails = true
+    app = await buildApp()
+    const res = await post('/auth/logout', { origin: APP_BASE_URL })
+    expect(res.statusCode).toBe(500)
+    expect(res.json()).toEqual({ error: 'logout_failed' })
+  })
+
+  it('is served when GET logout is disabled', async () => {
+    app = await buildApp({ logout: { allowGet: false } })
+    expect((await post('/auth/logout', { origin: APP_BASE_URL })).statusCode).toBe(303)
+  })
+
+  it('does not print the GET deprecation warning', async () => {
+    app = await buildApp()
+    await post('/auth/logout', { origin: APP_BASE_URL })
+    expect(warn).not.toHaveBeenCalled()
+  })
+})
+
+describe('GET /auth/logout', () => {
+  it('backward compatibility: still logs out by default', async () => {
+    app = await buildApp()
+    const { cookie } = await logIn(app, idp)
+    const res = await app.inject({ url: '/auth/logout?returnTo=%2Fbye', headers: { cookie } })
+    expect(res.statusCode).toBe(302)
+    expect(res.headers.location).toBe(`${APP_BASE_URL}/bye`)
+    expect(findCookie(res, '__ssojet_session')).toMatch(CLEARED)
+  })
+
+  it('answers 405 with Allow: POST when allowGet is false, leaving the session alone', async () => {
+    app = await buildApp({ logout: { allowGet: false } })
+    const { cookie } = await logIn(app, idp)
+    const res = await app.inject({ url: '/auth/logout', headers: { cookie } })
+    expect(res.statusCode).toBe(405)
+    expect(res.headers.allow).toBe('POST')
+    expect(res.headers.location).toBeUndefined()
+    expect(findCookie(res, '__ssojet_session')).toBeUndefined()
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('warns once per process, with no user data', async () => {
+    app = await buildApp()
+    const { cookie } = await logIn(app, idp)
+    await app.inject({ url: '/auth/logout?returnTo=%2Fsecret-path', headers: { cookie } })
+    await app.inject('/auth/logout')
+    const second = await buildApp()
+    await second.inject('/auth/logout')
+    await second.close()
+    expect(warn).toHaveBeenCalledTimes(1)
+    const message = String(warn.mock.calls[0]?.[0])
+    expect(message).toContain('deprecated')
+    expect(message).toContain('allowGet: false')
+    expect(message).not.toContain('secret-path')
+    expect(message).not.toContain('__ssojet_session')
+  })
+
+  it('can be silenced with warnOnGet: false', async () => {
+    app = await buildApp({ logout: { warnOnGet: false } })
+    const res = await app.inject('/auth/logout')
+    expect(res.statusCode).toBe(302)
+    expect(warn).not.toHaveBeenCalled()
+  })
+})
