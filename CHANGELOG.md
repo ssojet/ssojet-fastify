@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/ssojet/ssojet-fastify/compare/v0.2.0...v0.3.0) (2026-12-17)
+
+
+### Features
+
+* opt-in rate limit for the login and callback routes ([#10](https://github.com/ssojet/ssojet-fastify/issues/10)) ([01d82a6](https://github.com/ssojet/ssojet-fastify/commit/01d82a66bbb669eb0943426f207df82c4fefc20f))
+* POST /auth/logout with an origin check; GET unchanged by default ([#9](https://github.com/ssojet/ssojet-fastify/issues/9)) ([8bddc88](https://github.com/ssojet/ssojet-fastify/commit/8bddc8863a7a7e1b0f87980cf3ba701c07b29e11))
+
 ## [0.2.0](https://github.com/ssojet/ssojet-fastify/compare/v0.1.1...v0.2.0) (2026-12-15)
 
 
