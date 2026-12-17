@@ -32,6 +32,46 @@ export interface SsojetOptions {
   authorizationParams?: Record<string, string>
   clockToleranceSec?: number
   sessionTtlSec?: number
+  /** How `/auth/logout` may be called. See {@link LogoutOptions}. */
+  logout?: LogoutOptions
+}
+
+/**
+ * Options for `/auth/logout`. When served, `POST /auth/logout` only accepts
+ * requests from the app's own origin or from `trustedOrigins`.
+ */
+export interface LogoutOptions {
+  /**
+   * Serve `GET /auth/logout` as well. Defaults to `true` so existing logout
+   * links keep working. A GET logout can be triggered by another site (for
+   * example with an `<img>` tag), so set this to `false` once the app logs out
+   * with a POST form; GET then answers `405` with `Allow: POST`.
+   * The next major version will default this to `false`.
+   */
+  allowGet?: boolean
+  /**
+   * Print a one-time deprecation warning (per process) the first time
+   * `GET /auth/logout` is used. Defaults to `false`, so log output is
+   * unchanged for existing apps. Set `true` to be reminded to migrate.
+   */
+  warnOnGet?: boolean
+  /**
+   * Serve `POST /auth/logout` (same-origin requests only, `303` redirect).
+   * Defaults to `false` in this release, so a POST to that path reaches the
+   * app's own route or not-found handler as before. Defaults to `true` when
+   * `allowGet` is `false`; `allowGet: false` with `handlePost: false` throws
+   * ConfigError at registration. The next major version will default this to `true`.
+   */
+  handlePost?: boolean
+  /**
+   * Extra origins allowed to POST to `/auth/logout`, for a single-page app
+   * served from another origin than this server, e.g.
+   * `['https://app.example.com']`. Exact origins only (`scheme://host[:port]`,
+   * no path or trailing slash), https unless the host is localhost. Invalid
+   * entries throw ConfigError at registration. CORS for that origin is the
+   * app's job (for example with `@fastify/cors`).
+   */
+  trustedOrigins?: string[]
 }
 
 /** Shape of `GET /auth/session`. Never contains tokens. */

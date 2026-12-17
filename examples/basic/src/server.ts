@@ -5,7 +5,8 @@ const app = Fastify({ logger: true })
 
 // Reads SSOJET_DOMAIN, SSOJET_CLIENT_ID, SSOJET_CLIENT_SECRET,
 // SSOJET_SESSION_ENCRYPTION_KEY and APP_BASE_URL from the environment.
-await app.register(ssojet)
+// handlePost serves the POST /auth/logout used by the form below.
+await app.register(ssojet, { logout: { handlePost: true } })
 
 const escapeHtml = (s: string) =>
   s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -15,7 +16,7 @@ app.get('/', async (request, reply) => {
   const body = isAuthenticated
     ? `<p>Hello ${escapeHtml(String(user?.name ?? user?.email ?? user?.sub))}</p>
        <p><a href="/profile">Profile (JSON)</a> | <a href="/token-info">Token info</a> | <a href="/auth/session">/auth/session</a></p>
-       <p><a href="/auth/logout">Log out</a></p>`
+       <form method="post" action="/auth/logout"><button>Log out</button></form>`
     : '<p><a href="/auth/login">Log in with SSO</a></p>'
   return reply.type('text/html').send(`<!doctype html><title>SSOJet Fastify</title>${body}`)
 })

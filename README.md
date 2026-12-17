@@ -89,12 +89,14 @@ import { requiresAuth, ssojet } from '@ssojet/fastify'
 const app = Fastify({ logger: true })
 
 // Reads the SSOJET_* and APP_BASE_URL environment variables.
-await app.register(ssojet)
+// handlePost serves the POST /auth/logout used by the form below.
+await app.register(ssojet, { logout: { handlePost: true } })
 
 app.get('/', async (request, reply) =>
   reply.type('text/html').send(
     request.ssojet.isAuthenticated
-      ? `Welcome ${request.ssojet.user?.name} - <a href="/auth/logout">Log out</a>`
+      ? `Welcome ${request.ssojet.user?.name}
+         <form method="post" action="/auth/logout"><button>Log out</button></form>`
       : '<a href="/auth/login">Log in</a>',
   ),
 )
@@ -137,7 +139,8 @@ Browser  ->  Fastify app + @ssojet/fastify  ->  @ssojet/server-js  ->  SSOJet  -
 |---|---|
 | `GET /auth/login?returnTo=/path` | Starts login. `returnTo` must be a same-site path; anything else becomes `/`. Also forwards `connection_id`, `login_hint`, `connection`, `organization` and `prompt` (see [Per-customer login](#per-customer-login)) |
 | `GET /auth/callback` | Completes login, sets the session cookie, redirects to `returnTo`. Failure: `400` when the callback itself is invalid (the IdP returned an `error`, the login transaction cookie is missing or expired, no `code`, `state` mismatch: a `CallbackError`); `500` when the token exchange or ID token check fails. Both answer `{ "error": "authentication_failed" }`; IdP error text is never echoed |
-| `GET /auth/logout?returnTo=/path` | Clears the cookies and redirects (to SSOJet's logout endpoint when it advertises one) |
+| `POST /auth/logout` | Opt-in with `logout: { handlePost: true }` (or `allowGet: false`). Clears the cookies and redirects with `303` (to SSOJet's logout endpoint when it advertises one). Same-origin requests only, otherwise `403`. `returnTo` from a form field or the query string. See [Logout](#logout) |
+| `GET /auth/logout?returnTo=/path` | **Deprecated.** Same as POST but answers `302` and has no cross-site check. On by default; turn it off with `logout: { allowGet: false }` |
 | `GET /auth/session` | Always `200`, never cached, never contains tokens (see below) |
 
 All `/auth/*` responses send `Cache-Control: no-store`. The routes are fixed at `/auth/*` and do
@@ -171,6 +174,7 @@ Every option is optional. Missing ones are read from the environment. Options wi
 | `authorizationParams` | | Static extra parameters sent on every login request. A key set here wins over the same key forwarded from the `/auth/login` query |
 | `clockToleranceSec` | | Default 60 |
 | `sessionTtlSec` | | Default 86400 (24 h) |
+| `logout` | | `{ allowGet?: boolean, warnOnGet?: boolean, handlePost?: boolean, trustedOrigins?: string[] }`. `allowGet` defaults to `true`, `warnOnGet` to `false`, `handlePost` to `false` (`true` when `allowGet` is `false`). See [Logout](#logout) |
 
 A missing required value makes `register()` fail with a `ConfigError` that names the variable.
 
@@ -219,6 +223,94 @@ See [EXAMPLES.md](./EXAMPLES.md) and the runnable app in [`examples/basic`](./ex
 
 `/auth/logout` clears the local session. When SSOJet advertises an OIDC `end_session_endpoint`,
 the same route also ends the SSOJet session, with no SDK change.
+
+Log out with a POST form. The plugin serves `POST /auth/logout` once you opt in with
+`logout: { handlePost: true }` (or `allowGet: false`, which implies it). By default a POST to that
+path reaches your app as before (its own route, or the not-found handler).
+
+```ts
+await app.register(ssojet, { logout: { handlePost: true } })
+```
+
+```html
+<form method="post" action="/auth/logout">
+  <input type="hidden" name="returnTo" value="/goodbye" />
+  <button type="submit">Log out</button>
+</form>
+```
+
+`POST /auth/logout` answers `303 See Other` with the same redirect the GET route gives.
+`returnTo` is read from the form field, else from the query string, and goes through the same
+open-redirect check as login. The plugin reads the body itself (any content type, at most 4 KB,
+larger bodies get `413`), so you need no form-body plugin, and your content-type parsers are
+not used or changed.
+
+**Cross-site request protection.** The POST route only accepts requests from your own origin (or
+from `logout.trustedOrigins`), using standard origin verification (OWASP CSRF Prevention Cheat Sheet, "Fetch Metadata" and
+"Verifying Origin With Standard Headers"):
+
+1. `Sec-Fetch-Site: same-origin` or `none` is accepted. Any other value (`same-site`,
+   `cross-site`) is refused unless `Origin` is one of `logout.trustedOrigins`.
+2. Without it, `Origin` must equal the origin of `APP_BASE_URL` or a trusted origin.
+3. With neither header, `Referer` must be on the origin of `APP_BASE_URL` or a trusted origin.
+4. Otherwise the answer is `403` and the session is left alone.
+
+No CSRF token is needed: browsers set these headers and page scripts cannot forge them. Behind a
+proxy, `APP_BASE_URL` must be the public URL users see.
+
+**A single-page app on another origin.** If your frontend is served from a different origin than
+this server (for example `https://app.example.com` calling `https://api.example.com`), list it so
+it can log out with POST once GET is turned off:
+
+```ts
+await app.register(ssojet, {
+  logout: { allowGet: false, trustedOrigins: ['https://app.example.com'] },
+})
+```
+
+Entries must be exact origins: `scheme://host[:port]`, no path or trailing slash, and `https`
+unless the host is `localhost`, `127.0.0.1` or `[::1]` (for example `http://localhost:5173`). An
+invalid entry fails registration with `ConfigError`. A form post from that origin needs no CORS;
+a `fetch()` with credentials does, and CORS is the app's job (for example with `@fastify/cors`
+and `credentials: true` for that origin only).
+
+### GET logout is deprecated
+
+`GET /auth/logout` still works exactly as before, so existing `<a href="/auth/logout">` links keep
+working. It is deprecated because any other site can log your users out with it (for example with
+an `<img>` tag). Set `logout: { warnOnGet: true }` to have the first GET logout in a process print
+one `console.warn` as a reminder to migrate. It is off by default, so your log output does not
+change.
+
+```ts
+await app.register(ssojet, {
+  logout: {
+    allowGet: false, // GET /auth/logout answers 405 with `Allow: POST`
+    // warnOnGet: true, // or keep GET and print a one-time reminder
+  },
+})
+```
+
+| Option | Default | Effect |
+|---|---|---|
+| `logout.allowGet` | `true` | Serve `GET /auth/logout`. When `false`, GET answers `405` with `Allow: POST` |
+| `logout.warnOnGet` | `false` | Print a one-time deprecation warning when GET is used |
+| `logout.handlePost` | `false` (`true` when `allowGet` is `false`) | Serve `POST /auth/logout`. When `false`, POST reaches your app as before. `allowGet: false` with `handlePost: false` throws at registration |
+| `logout.trustedOrigins` | `[]` | Extra exact origins allowed to `POST /auth/logout`, for a frontend on another origin |
+
+**Migrating.** Replace logout links with the form above, then set `logout: { allowGet: false }`.
+The next major version will default `allowGet` to `false` and `handlePost` to `true`. A deprecated
+link looks like this and
+keeps working until then:
+
+```html
+<!-- Deprecated: works while logout.allowGet is true (the default in 0.x). -->
+<a href="/auth/logout">Log out</a>
+```
+
+If your app already registers its own `POST /auth/logout` route, that route keeps working
+unchanged, even with `handlePost` on: the plugin only answers `POST /auth/logout` when no app
+route matches.
 
 ## API Reference
 
