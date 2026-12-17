@@ -175,8 +175,29 @@ Every option is optional. Missing ones are read from the environment. Options wi
 | `clockToleranceSec` | | Default 60 |
 | `sessionTtlSec` | | Default 86400 (24 h) |
 | `logout` | | `{ allowGet?: boolean, warnOnGet?: boolean, handlePost?: boolean, trustedOrigins?: string[] }`. `allowGet` defaults to `true`, `warnOnGet` to `false`, `handlePost` to `false` (`true` when `allowGet` is `false`). See [Logout](#logout) |
+| `rateLimit` | | Opt-in limit on `/auth/login` and `/auth/callback`. Off by default. `true` allows 60 requests a minute per client IP on each route; or pass `@fastify/rate-limit` route options. Over it the route answers `429`. See [Rate limiting](#rate-limiting) |
 
 A missing required value makes `register()` fail with a `ConfigError` that names the variable.
+
+### Rate limiting
+
+`/auth/login` and `/auth/callback` can be rate limited with
+[`@fastify/rate-limit`](https://github.com/fastify/fastify-rate-limit), which is installed with
+this package. It is **off by default**: unless you set `rateLimit`, no limiter is registered and
+the routes behave exactly as in earlier releases. Once enabled it applies only to those two routes
+(your other routes are untouched) and answers `429` with `Retry-After` over the limit.
+
+```ts
+await app.register(ssojet, { rateLimit: true }) // 60 requests a minute per client IP, per route
+await app.register(ssojet, { rateLimit: { max: 20, timeWindow: '1 minute' } })
+```
+
+Fields you leave out of the object use the defaults (`max: 60`, `timeWindow: '1 minute'`).
+
+- Behind a proxy or load balancer, create the app with `Fastify({ trustProxy: true })` (or the
+  proxy's address), or every visitor shares the proxy's IP and one counter.
+- To share counters across several instances, register `@fastify/rate-limit` yourself with a
+  Redis store *before* this plugin. The plugin then uses your instance instead of adding its own.
 
 ### Per-customer login
 
