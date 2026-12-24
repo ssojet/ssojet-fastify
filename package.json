@@ -78,7 +78,7 @@
   "dependencies": {
     "@fastify/rate-limit": "^11.3.0",
     "@ssojet/server-js": "^0.3.0",
-    "cookie": "^1.1.1",
+    "cookie": "^2.0.2",
     "fastify-plugin": "^5.1.0"
   },
   "devDependencies": {
